@@ -49,6 +49,7 @@ async function abrir() {
     const r = await fetch("datos.json?t=" + Date.now(), { cache: "no-store" });
     const caja = await r.json();
     D = await descifrar(caja, llave);
+    ultimaCaja = caja.datos;
   } catch (e) {
     if (e && e.name === "OperationError") { localStorage.removeItem(LLAVE); return candado("Esa llave no abre la caja."); }
     return candado("No se pudo cargar. ¿Hay conexión?");
@@ -60,6 +61,28 @@ async function abrir() {
     `Precios del ${fecha(D.datos_del)} · actualizado ${fecha(D.actualizado)} ${D.actualizado.slice(11, 16)}`;
   pintar();
 }
+
+// se refresca sola mientras está abierta (cada 2 minutos) y al volver a ella; solo repinta si hay datos nuevos
+let ultimaCaja = null;
+async function refrescar() {
+  const llave = localStorage.getItem(LLAVE);
+  if (!llave || document.hidden || !D) return;
+  try {
+    const caja = await (await fetch("datos.json?t=" + Date.now(), { cache: "no-store" })).json();
+    if (caja.datos === ultimaCaja) return;
+    D = await descifrar(caja, llave);
+    ultimaCaja = caja.datos;
+    const abiertas = [...document.querySelectorAll("details[open] h3")].map((h) => h.textContent);
+    const y = window.scrollY;
+    document.getElementById("actualizado").textContent =
+      `Precios del ${fecha(D.datos_del)} · actualizado ${fecha(D.actualizado)} ${D.actualizado.slice(11, 16)}`;
+    pintar();
+    document.querySelectorAll("details").forEach((d) => { if (abiertas.includes(d.querySelector("h3")?.textContent)) d.open = true; });
+    window.scrollTo(0, y);
+  } catch (e) { /* sin conexión: ya lo intentará otra vez */ }
+}
+setInterval(refrescar, 120000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refrescar(); });
 
 function candado(error) {
   document.getElementById("candado").hidden = false;
@@ -118,12 +141,14 @@ function ahoraMismo() {
 
 function total() {
   const pls = Object.values(D.plazos);
-  const metido = 10000 * pls.length, vale = pls.reduce((x, pl) => x + pl.valor, 0);
+  const metido = pls.reduce((x, pl) => x + (pl.aportado || 10000), 0), vale = pls.reduce((x, pl) => x + pl.valor, 0);
+  const extra = metido - 10000 * pls.length;
   return el("div", { class: "tarjeta" },
-    el("div", { class: "fila" }, el("h3", {}, "Todo junto"), el("span", { class: signo(vale - metido) }, pct(vale / metido - 1))),
+    el("div", { class: "fila" }, el("h3", {}, "Todo junto"), el("span", { class: signo(vale - metido) }, ganancia(vale - metido))),
     el("div", { class: "cifra" }, euros(vale)),
-    el("p", { class: "suave" }, `Empezó con ${euros(metido)} de mentira (${euros(10000)} en cada plazo): `,
-      el("span", { class: signo(vale - metido) }, ganancia(vale - metido)), "."));
+    el("p", { class: "suave" }, `Ha metido ${euros(metido)} de mentira: ${euros(10000)} en cada plazo al empezar`,
+      extra > 0 ? ` y ${euros(extra)} extra en oportunidades` : "", ". ",
+      "Lo que gana o pierde es lo que vale ahora menos lo metido."));
 }
 
 function inicio() {
@@ -212,7 +237,7 @@ function posicion(f, vendida) {
       !vendida ? el("div", { class: "fila" }, el("span", { class: "suave" }, "Gana o pierde"), el("span", { class: signo(f.gana) }, ganancia(f.gana))) : null,
       !vendida && f.realizado ? el("div", { class: "motivo" }, `Además, al vender partes: ${ganancia(f.realizado)}`) : null),
     el("ul", { class: "lista" }, f.movimientos.map((m) => el("li", { class: "fila" },
-      el("span", {}, `${m.lado === "compra" ? "Compra" : "Vende"} · ${cuando(m)}`),
+      el("span", {}, `${m.lado === "compra" ? "Compra" : "Vende"} · ${cuando(m)}`, m.extra ? el("span", { class: "etiqueta nueva" }, "extra") : null),
       el("span", {}, euros(m.importe))))));
   return det;
 }
@@ -265,6 +290,8 @@ function carteras() {
     el("div", { class: "tarjeta" },
       el("div", { class: "fila" }, el("h3", {}, `Mi elección · ${pl.nombre}`), el("span", { class: signo(pl.rentabilidad) }, pct(pl.rentabilidad))),
       el("div", { class: "cifra" }, euros(pl.valor)), el("p", { class: "suave" }, frente(pl)),
+      (pl.aportado || 10000) > 10000 ? el("p", {}, `Metido en total: ${euros(pl.aportado)} (${euros(pl.aportado - 10000)} de dinero extra). `,
+        "El porcentaje no cuenta el dinero metido como ganancia: es lo que han rendido los 10.000 € del principio.") : null,
       el("p", { class: "suave" }, `En el ensayo desde 2013: ${pct(pl.ensayo.anual)} al año (la bolsa ${pct(pl.ensayo.referencia_anual)}), peor caída ${pct(pl.ensayo.peor_caida, 0)}.`)),
     ...lasPosiciones(pl),
     el("h2", {}, "En quién confía"),
@@ -280,6 +307,11 @@ function carteras() {
         " · desde el inicio ", pct(e.desde_inicio))))),
   ];
   if (pl.estrategias.length > 12) out.push(el("p", { class: "suave" }, `… y ${pl.estrategias.length - 12} estrategias más probándose.`));
+  out.push(el("h2", {}, "Dinero extra"));
+  out.push((pl.aportes || []).length ? el("ul", { class: "lista tarjeta" }, pl.aportes.map((x) => el("li", {},
+    el("div", { class: "fila" }, el("span", {}, cuando(x)), el("span", {}, euros(x.euros))),
+    el("div", { class: "motivo" }, `En ${x.en}. Lleva ${euros(x.total_extra)} extra en este plazo.`))))
+    : el("p", { class: "suave" }, "Aún no ha metido dinero extra. Lo hace cuando ve una oportunidad clara de compra que no puede esperar: 1.000 € cada vez, como mucho una vez por semana y hasta 20.000 € por plazo."));
   out.push(el("h2", {}, "¿Acerté?"));
   out.push(acerte(pl.acerte));
   out.push(el("h2", {}, "Movimientos"));

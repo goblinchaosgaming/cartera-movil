@@ -1,5 +1,5 @@
 // La app abre sin conexión con los últimos datos que vio; los datos siempre se piden nuevos primero.
-const CACHE = "cartera-v2";
+const CACHE = "cartera-v3";
 const APP = ["./", "index.html", "app.js", "estilo.css", "manifest.webmanifest", "icono-192.png", "icono-512.png"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(APP)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(
