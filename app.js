@@ -146,7 +146,8 @@ function carteras() {
     el("ul", { class: "lista tarjeta" }, pl.estrategias.slice(0, 12).map((e) => el("li", {},
       el("div", { class: "fila" }, el("span", {}, e.nombre,
         e.nacida ? el("span", { class: "etiqueta nueva" }, "nacida " + fecha(e.nacida)) : null,
-        e.noticias ? el("span", { class: "etiqueta noticias" }, "noticias") : null),
+        e.noticias ? el("span", { class: "etiqueta noticias" }, "noticias") : null,
+        e.mezcla ? el("span", { class: "etiqueta noticias" }, "mezcla") : null),
         el("span", {}, `${Math.round(e.confianza * 100)} %`)),
       el("div", { class: "barra" }, el("span", { style: `width:${Math.min(100, e.confianza * 100 / 0.4)}%` })),
       el("div", { class: "motivo" }, e.idea, " · ", e.nota === null ? "aún sin historia propia" : `nota ${e.nota.toLocaleString("es-ES")}`,
@@ -186,14 +187,18 @@ function aprende() {
     el("h3", {}, "Cómo aprende"),
     el("p", {}, "Cada plazo tiene muchas estrategias jugando con dinero de mentira. «Mi elección» da más dinero a las que mejor ganan para el susto que dan ",
       "(corto: mirando 6 meses; medio: 3 años; largo: 5 años) y siempre reparte un 20 % entre todas para seguir probándolas."),
-    el("p", {}, "Cada trimestre nacen estrategias nuevas: hijas de las dos mejores de cada plazo con un ajuste cambiado. ",
-      "Solo cuentan desde que nacen (su pasado simulado no vale, sería hacer trampa). Si una hija va entre las peores un año entero, se jubila."),
+    el("p", {}, "Cada trimestre nacen estrategias nuevas: hijas de las mejores con un ajuste cambiado, y MEZCLAS a partes iguales ",
+      "de 2 o 3 de las mejores que menos se parecen entre sí (juntar cosas buenas y distintas es lo que reduce sustos)."),
+    el("p", {}, "Lo nuevo solo cuenta desde que nace: su pasado simulado no vale, sería hacer trampa. Si va entre las peores un año entero, ",
+      "se jubila; pero se sigue mirando y, si vuelve a estar entre las mejores, vuelve a jugar. Las madres nunca se jubilan."),
     el("p", {}, "Las estrategias de noticias solo cuentan desde que se empezaron a guardar noticias."))];
   const nac = D.nacidas || [];
   out.push(el("h2", {}, `Estrategias nacidas (${nac.length})`));
   out.push(nac.length ? el("ul", { class: "lista tarjeta" }, nac.slice().reverse().map((n) => el("li", {},
-    el("div", { class: "fila" }, el("span", {}, n.clave), el("span", { class: "suave" }, fecha(n.desde))),
-    el("div", { class: "motivo" }, `Hija de ${n.madre}`, n.jubilada ? ` · jubilada el ${fecha(n.jubilada)}: ${n.motivo_jubilacion}` : ""))))
+    el("div", { class: "fila" }, el("span", {}, n.nombre || n.clave), el("span", { class: "suave" }, fecha(n.desde))),
+    el("div", { class: "motivo" }, n.familia === "mezcla" ? `Mezcla a partes iguales (se parecen un ${Math.round(n.parecido * 100)} %)` : `Hija de ${n.madre}`,
+      n.jubilada ? ` · jubilada el ${fecha(n.jubilada)}: ${n.motivo_jubilacion}` : "",
+      (n.historia || []).length ? ` · ha vuelto ${n.historia.length} ${n.historia.length === 1 ? "vez" : "veces"}` : ""))))
     : el("p", { class: "suave" }, "Todavía ninguna: nacen al empezar cada trimestre."));
   out.push(el("h2", {}, "Ensayo desde 2013"));
   out.push(el("ul", { class: "lista tarjeta" }, Object.values(D.plazos).map((pl) => el("li", {},
