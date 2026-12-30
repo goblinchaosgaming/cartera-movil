@@ -158,6 +158,44 @@ function inicio() {
   return out;
 }
 
+function despues(o) {
+  const d = o.despues || {};
+  const partes = Object.entries(d).filter(([, x]) => x !== null && x !== undefined)
+    .map(([cuando, x]) => `${cuando}: ${x > 0 ? "✓" : "✗"} ${pct(x)}`);
+  if (!partes.length) return el("div", { class: "motivo" }, "Aún es pronto para saber si acertó.");
+  return el("div", { class: "motivo" }, (o.lado === "compra" ? "Tras comprar · " : "Tras vender (✓ = luego bajó) · ") + partes.join(" · "));
+}
+
+function frasesAcerte(a) {
+  const out = [];
+  for (const g of a.grupos || []) {
+    for (const [cuando, x] of Object.entries(g.plazos)) {
+      if (cuando !== "1 semana" && cuando !== "1 mes") continue;
+      const que = g.nombre === "Compras" ? "subió después" : g.nombre === "Ventas" ? "bajó después (pérdida evitada)" : "salió bien";
+      out.push(`${g.nombre}, a ${cuando}: ${x.aciertos} de ${x.n} ${que}; en total ${x.euros >= 0 ? "ganó" : "perdió"} ${euros(Math.abs(x.euros))}.`);
+    }
+    if (g.frente_a_esperar) {
+      const f = g.frente_a_esperar;
+      out.push(`Moverse sin esperar a la revisión salió mejor que esperar ${f.mejor} de ${f.n} veces (${f.euros >= 0 ? "+" : "−"}${euros(Math.abs(f.euros))}).`);
+    }
+  }
+  return out;
+}
+
+function acerte(a) {
+  if (!a) return el("p", { class: "suave" }, "Aún sin datos.");
+  const real = frasesAcerte(a.real), ens = frasesAcerte(a.ensayo);
+  return el("div", { class: "tarjeta" },
+    el("p", {}, "Cada compra y venta se revisa después: una compra acierta si luego sube; una venta, si luego baja (se evitó la pérdida). ",
+      "Es lo mismo que preguntarse si habría sido mejor esperar."),
+    el("h3", {}, "Tu cartera"),
+    ...(real.length ? real.map((x) => el("p", { class: "motivo" }, x)) : [el("p", { class: "suave" }, "Aún es pronto: hace falta al menos una semana desde las primeras compras.")]),
+    el("h3", { style: "margin-top:10px" }, "En el ensayo desde 2013"),
+    ...ens.map((x) => el("p", { class: "motivo" }, x)),
+    el("p", { style: "margin-top:8px" }, `Listón para moverse sin esperar: ${Math.round(a.real.liston * 100)} % del dinero. `,
+      "Lo aprende solo: lo sube cuando adelantarse viene saliendo peor que esperar y lo baja cuando sale mejor."));
+}
+
 function carteras() {
   const pl = D.plazos[plazoSel];
   const segs = el("div", { class: "segmentos" }, Object.entries(D.plazos).map(([k, x]) =>
@@ -183,10 +221,12 @@ function carteras() {
         " · desde el inicio ", pct(e.desde_inicio))))),
   ];
   if (pl.estrategias.length > 12) out.push(el("p", { class: "suave" }, `… y ${pl.estrategias.length - 12} estrategias más probándose.`));
+  out.push(el("h2", {}, "¿Acerté?"));
+  out.push(acerte(pl.acerte));
   out.push(el("h2", {}, "Movimientos"));
   out.push(pl.operaciones.length ? el("ul", { class: "lista tarjeta" }, pl.operaciones.map((o) => el("li", {},
     el("div", { class: "fila" }, el("span", {}, `${o.lado === "compra" ? "Compra" : "Vende"} ${o.activo}`), el("span", {}, euros(o.importe))),
-    el("div", { class: "suave" }, fecha(o.fecha) + (o.hora ? " a las " + o.hora : "")), el("div", { class: "motivo" }, o.motivo))))
+    el("div", { class: "suave" }, fecha(o.fecha) + (o.hora ? " a las " + o.hora : "")), despues(o), el("div", { class: "motivo" }, o.motivo))))
     : el("p", { class: "suave" }, "Aún ninguno."));
   out.push(el("h2", {}, "Lo que piensa cada estrategia"));
   out.push(el("ul", { class: "lista tarjeta" }, pl.motivos.map((m) => el("li", {},
