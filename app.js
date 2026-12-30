@@ -104,6 +104,19 @@ function reparto(lista, max = 99) {
 
 function inicio() {
   const out = [];
+  if ((D.caidas || []).length) {
+    out.push(el("div", { class: "tarjeta aviso" }, el("h3", {}, "⚠ Caídas bruscas hoy"),
+      el("ul", { class: "lista" }, D.caidas.slice(0, 6).map((c) => el("li", {},
+        el("div", { class: "fila" }, el("span", {}, c.activo), el("span", { class: "mal" }, pct(c.caida))),
+        el("div", { class: "motivo" }, `${Math.round(c.veces)} veces su movimiento normal. `,
+          [...c.noticias.map((g) => `${g.empresa}: ${g.que}`), ...c.bancos.map((b) => b.titulo)].join(" · ") ||
+          "Sin noticias oficiales graves ese día: puede ser algo del mundo que aún no sale en comunicados."))))));
+  }
+  if (D.modo_choque) {
+    out.push(el("div", { class: "tarjeta aviso" }, el("h3", {}, "Modo choque"),
+      el("p", {}, `La bolsa entera cayó de golpe el ${fecha(D.modo_choque)}. Estos días pesan poco al poner nota a las estrategias `,
+        "y nada para jubilarlas: un susto general no hace mala a una estrategia.")));
+  }
   for (const [k, pl] of Object.entries(D.plazos)) {
     out.push(el("div", { class: "tarjeta", onclick: () => { plazoSel = k; document.querySelector('nav [data-vista="carteras"]').click(); } },
       el("div", { class: "fila" }, el("h3", {}, pl.nombre), el("span", { class: signo(pl.rentabilidad) }, pct(pl.rentabilidad))),
@@ -187,10 +200,14 @@ function aprende() {
     el("h3", {}, "Cómo aprende"),
     el("p", {}, "Cada plazo tiene muchas estrategias jugando con dinero de mentira. «Mi elección» da más dinero a las que mejor ganan para el susto que dan ",
       "(corto: mirando 6 meses; medio: 3 años; largo: 5 años) y siempre reparte un 20 % entre todas para seguir probándolas."),
-    el("p", {}, "Cada trimestre nacen estrategias nuevas: hijas de las mejores con un ajuste cambiado, y MEZCLAS a partes iguales ",
-      "de 2 o 3 de las mejores que menos se parecen entre sí (juntar cosas buenas y distintas es lo que reduce sustos)."),
-    el("p", {}, "Lo nuevo solo cuenta desde que nace: su pasado simulado no vale, sería hacer trampa. Si va entre las peores un año entero, ",
-      "se jubila; pero se sigue mirando y, si vuelve a estar entre las mejores, vuelve a jugar. Las madres nunca se jubilan."),
+    el("p", {}, "Cada plazo aprende a su ritmo: corto cada mes, medio cada trimestre, largo cada año. Nacen hijas de las mejores con un ",
+      "ajuste cambiado y MEZCLAS a partes iguales de 2 o 3 de las mejores que menos se parecen (juntar cosas buenas y distintas reduce sustos)."),
+    el("p", {}, "Lo nuevo solo cuenta desde que nace: su pasado simulado no vale, sería hacer trampa. Tras su tiempo de prueba (corto 3 meses, ",
+      "medio 1 año, largo 3 años), si va entre las peores se jubila; pero se sigue mirando y, si vuelve a estar entre las mejores, vuelve a jugar. ",
+      "Las madres nunca se jubilan."),
+    el("p", {}, "Choques del mundo: cuando la bolsa entera cae de golpe (más de 3 veces lo normal), esos días pesan solo un 25 % en la nota ",
+      "y nada para jubilar: un susto general no hace mala a una estrategia. Choques vistos desde 2013: ",
+      `${(D.choques || []).length}. (Se probó confiar más, tras un choque, en las que mejor se recuperan: salía peor, con caídas mayores, y no se usa.)`),
     el("p", {}, "Las estrategias de noticias solo cuentan desde que se empezaron a guardar noticias."))];
   const nac = D.nacidas || [];
   out.push(el("h2", {}, `Estrategias nacidas (${nac.length})`));
