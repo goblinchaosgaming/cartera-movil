@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#101418">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Cartera ficticia</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icono-192.png">
+<link rel="apple-touch-icon" href="icono-192.png">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<div id="candado" class="candado" hidden>
+  <h1>Cartera ficticia</h1>
+  <p>Escribe tu llave. Solo se guarda en este móvil.</p>
+  <form id="form-llave">
+    <input id="llave" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Llave" required>
+    <button type="submit">Abrir</button>
+  </form>
+  <p id="error-llave" class="error" hidden></p>
+</div>
+
+<main id="app" hidden>
+  <header>
+    <h1 id="titulo">Cartera ficticia</h1>
+    <p id="actualizado" class="suave"></p>
+  </header>
+  <section id="vista"></section>
+</main>
+
+<nav id="menu" hidden>
+  <button data-vista="inicio" class="activo">Inicio</button>
+  <button data-vista="carteras">Carteras</button>
+  <button data-vista="noticias">Noticias</button>
+  <button data-vista="aprende">Aprende</button>
+</nav>
+<script src="app.js"></script>
+</body>
+</html>

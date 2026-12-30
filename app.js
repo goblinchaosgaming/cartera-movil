@@ -1,0 +1,208 @@
+// Cartera ficticia: descifra datos.json con la llave guardada SOLO en este móvil y lo enseña en llano.
+// Todo el texto se pinta con textContent (nunca HTML de fuera): un titular raro no puede meter nada en la app.
+"use strict";
+
+const LLAVE = "cartera-llave";
+let D = null;
+let vista = "inicio";
+let plazoSel = "corto";
+
+// ---------- utilidades ----------
+function el(tag, props = {}, ...hijos) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") n.className = v;
+    else if (k === "style") n.style.cssText = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  for (const h of hijos.flat()) if (h !== null && h !== undefined && h !== false) n.append(h instanceof Node ? h : String(h));
+  return n;
+}
+const euros = (x) => Math.round(x).toLocaleString("es-ES") + " €";
+const pct = (x, dec = 1) => (x === null || x === undefined) ? "—" :
+  (x >= 0 ? "+" : "−") + Math.abs(x * 100).toLocaleString("es-ES", { minimumFractionDigits: dec, maximumFractionDigits: dec }) + " %";
+const signo = (x) => (x > 0.0005 ? "bien" : x < -0.0005 ? "mal" : "");
+const fecha = (s) => { const [a, m, d] = s.slice(0, 10).split("-"); return `${d}/${m}/${a}`; };
+const enlace = (url, texto) => {
+  try { const u = new URL(url); if (u.protocol !== "https:") return texto; } catch { return texto; }
+  return el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, texto);
+};
+
+// ---------- llave y descifrado (AES-256-GCM, llave con PBKDF2-SHA256) ----------
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function descifrar(caja, llave) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(llave), "PBKDF2", false, ["deriveKey"]);
+  const clave = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: b64(caja.sal), iterations: caja.iter },
+    base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const claro = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(caja.iv) }, clave, b64(caja.datos));
+  return JSON.parse(new TextDecoder().decode(claro));
+}
+
+async function abrir() {
+  // la llave puede llegar una vez por el enlace del código QR (#llave=…): se guarda y se borra de la dirección
+  const m = location.hash.match(/llave=([A-Za-z0-9]+)/);
+  if (m) { localStorage.setItem(LLAVE, m[1]); history.replaceState(null, "", location.pathname); }
+  const llave = localStorage.getItem(LLAVE);
+  if (!llave) return candado();
+  try {
+    const r = await fetch("datos.json?t=" + Date.now(), { cache: "no-store" });
+    const caja = await r.json();
+    D = await descifrar(caja, llave);
+  } catch (e) {
+    if (e && e.name === "OperationError") { localStorage.removeItem(LLAVE); return candado("Esa llave no abre la caja."); }
+    return candado("No se pudo cargar. ¿Hay conexión?");
+  }
+  document.getElementById("candado").hidden = true;
+  document.getElementById("app").hidden = false;
+  document.getElementById("menu").hidden = false;
+  document.getElementById("actualizado").textContent =
+    `Precios del ${fecha(D.datos_del)} · actualizado ${fecha(D.actualizado)} ${D.actualizado.slice(11, 16)}`;
+  pintar();
+}
+
+function candado(error) {
+  document.getElementById("candado").hidden = false;
+  document.getElementById("app").hidden = true;
+  document.getElementById("menu").hidden = true;
+  const e = document.getElementById("error-llave");
+  e.hidden = !error; e.textContent = error || "";
+}
+
+document.getElementById("form-llave").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const v = document.getElementById("llave").value.trim();
+  if (v) { localStorage.setItem(LLAVE, v); abrir(); }
+});
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
+  vista = b.dataset.vista;
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("activo", x === b));
+  pintar(); window.scrollTo(0, 0);
+}));
+
+// ---------- vistas ----------
+function pintar() {
+  const v = document.getElementById("vista");
+  v.replaceChildren(...({ inicio, carteras, noticias, aprende })[vista]());
+}
+
+function frente(pl) {
+  const ref = pl.referencia.length ? pl.referencia[pl.referencia.length - 1][1] / 10000 - 1 : 0;
+  const dif = pl.rentabilidad - ref;
+  if (Math.abs(dif) < 0.0005) return "Va igual que la bolsa entera.";
+  return `Va ${Math.abs(dif * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} puntos ${dif > 0 ? "por delante" : "por detrás"} de la bolsa entera (${pct(ref)}).`;
+}
+
+function reparto(lista, max = 99) {
+  const xs = lista.filter((x) => x.peso >= 0.01).slice(0, max);
+  const resto = 1 - lista.reduce((s, x) => s + x.peso, 0);
+  const partes = xs.map((x) => `${x.activo} ${Math.round(x.peso * 100)} %`);
+  if (lista.length > xs.length) partes.push("…");
+  if (resto >= 0.01) partes.push(`efectivo ${Math.round(resto * 100)} %`);
+  return partes.join(" · ") || "todo en efectivo";
+}
+
+function inicio() {
+  const out = [];
+  for (const [k, pl] of Object.entries(D.plazos)) {
+    out.push(el("div", { class: "tarjeta", onclick: () => { plazoSel = k; document.querySelector('nav [data-vista="carteras"]').click(); } },
+      el("div", { class: "fila" }, el("h3", {}, pl.nombre), el("span", { class: signo(pl.rentabilidad) }, pct(pl.rentabilidad))),
+      el("div", { class: "cifra" }, euros(pl.valor)),
+      el("p", { class: "suave" }, frente(pl)),
+      el("p", {}, pl.reparto.length ? "Tiene: " : "Va a comprar: ", reparto(pl.reparto.length ? pl.reparto : pl.quiere, 4)),
+    ));
+  }
+  const movs = Object.values(D.plazos).flatMap((pl) => pl.operaciones.map((o) => ({ ...o, plazo: pl.nombre })))
+    .sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 8);
+  out.push(el("h2", {}, "Últimos movimientos"));
+  out.push(movs.length ? el("ul", { class: "lista tarjeta" }, movs.map((o) => el("li", {},
+    el("div", { class: "fila" }, el("span", {}, `${o.lado === "compra" ? "Compra" : "Vende"} ${o.activo}`), el("span", {}, euros(o.importe))),
+    el("div", { class: "suave" }, `${o.plazo} · ${fecha(o.fecha)}`))))
+    : el("p", { class: "suave" }, "Aún no ha movido nada: compra en la próxima sesión de bolsa."));
+  const graves = (D.noticias[0] || { graves: [] }).graves;
+  if (graves.length) {
+    out.push(el("h2", {}, "Noticias graves recientes"));
+    out.push(el("ul", { class: "lista tarjeta aviso" }, graves.slice(0, 4).map((g) => el("li", {},
+      el("div", {}, `${g.empresa} (${g.tickers.join(", ")})`), el("div", { class: "motivo" }, g.que)))));
+  }
+  out.push(el("p", { class: "suave", style: "margin-top:18px" }, "Todo es dinero de mentira: 10.000 € en cada plazo desde el ", fecha(D.inicio), "."));
+  return out;
+}
+
+function carteras() {
+  const pl = D.plazos[plazoSel];
+  const segs = el("div", { class: "segmentos" }, Object.entries(D.plazos).map(([k, x]) =>
+    el("button", { class: k === plazoSel ? "activo" : "", onclick: () => { plazoSel = k; pintar(); } }, x.nombre.replace(" plazo", ""))));
+  const out = [segs,
+    el("div", { class: "tarjeta" },
+      el("div", { class: "fila" }, el("h3", {}, `Mi elección · ${pl.nombre}`), el("span", { class: signo(pl.rentabilidad) }, pct(pl.rentabilidad))),
+      el("div", { class: "cifra" }, euros(pl.valor)), el("p", { class: "suave" }, frente(pl)),
+      el("p", { class: "suave" }, `En el ensayo desde 2013: ${pct(pl.ensayo.anual)} al año (la bolsa ${pct(pl.ensayo.referencia_anual)}), peor caída ${pct(pl.ensayo.peor_caida, 0)}.`)),
+    el("h2", {}, pl.reparto.length ? "Lo que tiene" : "Lo que va a comprar"),
+    el("ul", { class: "lista tarjeta" }, (pl.reparto.length ? pl.reparto : pl.quiere).map((x) =>
+      el("li", { class: "fila" }, el("span", {}, x.activo), el("span", {}, `${(Math.round(x.peso * 1000) / 10).toLocaleString("es-ES")} %`)))),
+    el("h2", {}, "En quién confía"),
+    el("p", { class: "suave" }, "Reparte el dinero según cómo le ha ido a cada estrategia. La nota es lo que ganó por cada unidad de susto."),
+    el("ul", { class: "lista tarjeta" }, pl.estrategias.slice(0, 12).map((e) => el("li", {},
+      el("div", { class: "fila" }, el("span", {}, e.nombre,
+        e.nacida ? el("span", { class: "etiqueta nueva" }, "nacida " + fecha(e.nacida)) : null,
+        e.noticias ? el("span", { class: "etiqueta noticias" }, "noticias") : null),
+        el("span", {}, `${Math.round(e.confianza * 100)} %`)),
+      el("div", { class: "barra" }, el("span", { style: `width:${Math.min(100, e.confianza * 100 / 0.4)}%` })),
+      el("div", { class: "motivo" }, e.idea, " · ", e.nota === null ? "aún sin historia propia" : `nota ${e.nota.toLocaleString("es-ES")}`,
+        " · desde el inicio ", pct(e.desde_inicio))))),
+  ];
+  if (pl.estrategias.length > 12) out.push(el("p", { class: "suave" }, `… y ${pl.estrategias.length - 12} estrategias más probándose.`));
+  out.push(el("h2", {}, "Movimientos"));
+  out.push(pl.operaciones.length ? el("ul", { class: "lista tarjeta" }, pl.operaciones.map((o) => el("li", {},
+    el("div", { class: "fila" }, el("span", {}, `${o.lado === "compra" ? "Compra" : "Vende"} ${o.activo}`), el("span", {}, euros(o.importe))),
+    el("div", { class: "suave" }, fecha(o.fecha)), el("div", { class: "motivo" }, o.motivo))))
+    : el("p", { class: "suave" }, "Aún ninguno."));
+  out.push(el("h2", {}, "Lo que piensa cada estrategia"));
+  out.push(el("ul", { class: "lista tarjeta" }, pl.motivos.map((m) => el("li", {},
+    el("div", {}, m.estrategia), el("div", { class: "motivo" }, m.motivo)))));
+  return out;
+}
+
+function noticias() {
+  const out = [el("p", { class: "suave" }, "Comunicados oficiales: los de las empresas a la SEC (EE. UU.) y los de la Fed y el BCE. ",
+    "Solo se marcan como graves quiebras, impagos, ciberataques, pérdidas de valor y cuentas que hay que rehacer.")];
+  if (!D.noticias.length) out.push(el("p", {}, "Aún no hay noticias guardadas."));
+  for (const n of D.noticias) {
+    out.push(el("h2", {}, fecha(n.fecha)));
+    const caja = el("div", { class: "tarjeta" + (n.graves.length ? " aviso" : "") },
+      el("p", { class: "suave" }, `${n.comunicados} comunicados de empresas · ${n.graves.length} ${n.graves.length === 1 ? "grave" : "graves"}`));
+    if (n.graves.length) caja.append(el("ul", { class: "lista" }, n.graves.map((g) => el("li", {},
+      el("div", {}, enlace(g.url, `${g.empresa} (${g.tickers.join(", ")})`)),
+      el("div", { class: "motivo" }, g.que, g.sector ? ` · sector: ${g.sector.replace("_", " ")}` : "")))));
+    for (const b of n.bancos) caja.append(el("p", {}, el("strong", {}, b.fuente + ": "), enlace(b.url, b.titulo)));
+    out.push(caja);
+  }
+  return out;
+}
+
+function aprende() {
+  const out = [el("div", { class: "tarjeta" },
+    el("h3", {}, "Cómo aprende"),
+    el("p", {}, "Cada plazo tiene muchas estrategias jugando con dinero de mentira. «Mi elección» da más dinero a las que mejor ganan para el susto que dan ",
+      "(corto: mirando 6 meses; medio: 3 años; largo: 5 años) y siempre reparte un 20 % entre todas para seguir probándolas."),
+    el("p", {}, "Cada trimestre nacen estrategias nuevas: hijas de las dos mejores de cada plazo con un ajuste cambiado. ",
+      "Solo cuentan desde que nacen (su pasado simulado no vale, sería hacer trampa). Si una hija va entre las peores un año entero, se jubila."),
+    el("p", {}, "Las estrategias de noticias solo cuentan desde que se empezaron a guardar noticias."))];
+  const nac = D.nacidas || [];
+  out.push(el("h2", {}, `Estrategias nacidas (${nac.length})`));
+  out.push(nac.length ? el("ul", { class: "lista tarjeta" }, nac.slice().reverse().map((n) => el("li", {},
+    el("div", { class: "fila" }, el("span", {}, n.clave), el("span", { class: "suave" }, fecha(n.desde))),
+    el("div", { class: "motivo" }, `Hija de ${n.madre}`, n.jubilada ? ` · jubilada el ${fecha(n.jubilada)}: ${n.motivo_jubilacion}` : ""))))
+    : el("p", { class: "suave" }, "Todavía ninguna: nacen al empezar cada trimestre."));
+  out.push(el("h2", {}, "Ensayo desde 2013"));
+  out.push(el("ul", { class: "lista tarjeta" }, Object.values(D.plazos).map((pl) => el("li", {},
+    el("div", { class: "fila" }, el("span", {}, pl.nombre), el("span", {}, `${pct(pl.ensayo.anual)} al año`)),
+    el("div", { class: "motivo" }, `La bolsa entera: ${pct(pl.ensayo.referencia_anual)} al año · peor caída de Mi elección ${pct(pl.ensayo.peor_caida, 0)}`)))));
+  out.push(el("p", { class: "suave" }, "El ensayo usa precios reales, pero mirar el pasado sabiendo lo que pasó favorece a lo que salió bien (por ejemplo, bitcoin). Lo que vale es lo que pase desde ahora."));
+  out.push(el("button", { style: "margin-top:20px;width:100%", onclick: () => { localStorage.removeItem(LLAVE); location.reload(); } }, "Olvidar la llave en este móvil"));
+  return out;
+}
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+abrir();
