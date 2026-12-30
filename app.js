@@ -102,8 +102,24 @@ function reparto(lista, max = 99) {
   return partes.join(" · ") || "todo en efectivo";
 }
 
+function ahoraMismo() {
+  const v = D.vivo;
+  if (!v || !v.hora) return null;
+  const tiene = new Set(Object.values(D.plazos).flatMap((pl) => pl.reparto.map((x) => x.activo)));
+  const suyos = v.movimientos.filter((m) => tiene.has(m.activo));
+  return el("div", { class: "tarjeta" },
+    el("div", { class: "fila" }, el("h3", {}, "Ahora mismo"), el("span", { class: "suave" }, `mirado a las ${v.hora}`)),
+    v.bruscos.length ? el("ul", { class: "lista" }, v.bruscos.map((b) => el("li", {},
+      el("div", { class: "fila" }, el("span", {}, `${b.sube ? "Sube" : "Cae"} de golpe: ${b.activo}`), el("span", { class: signo(b.cambio) }, pct(b.cambio))),
+      el("div", { class: "motivo" }, `${b.veces.toLocaleString("es-ES")} veces su movimiento normal`))))
+      : el("p", { class: "suave" }, "Nada se mueve de forma rara ahora mismo."),
+    suyos.length ? el("p", {}, "Lo que tiene, hoy: ", suyos.map((m) => `${m.activo} ${pct(m.cambio)}`).join(" · ")) : null);
+}
+
 function inicio() {
   const out = [];
+  const am = ahoraMismo();
+  if (am) out.push(am);
   if ((D.caidas || []).length) {
     out.push(el("div", { class: "tarjeta aviso" }, el("h3", {}, "⚠ Caídas bruscas hoy"),
       el("ul", { class: "lista" }, D.caidas.slice(0, 6).map((c) => el("li", {},
@@ -130,7 +146,7 @@ function inicio() {
   out.push(el("h2", {}, "Últimos movimientos"));
   out.push(movs.length ? el("ul", { class: "lista tarjeta" }, movs.map((o) => el("li", {},
     el("div", { class: "fila" }, el("span", {}, `${o.lado === "compra" ? "Compra" : "Vende"} ${o.activo}`), el("span", {}, euros(o.importe))),
-    el("div", { class: "suave" }, `${o.plazo} · ${fecha(o.fecha)}`))))
+    el("div", { class: "suave" }, `${o.plazo} · ${fecha(o.fecha)}${o.hora ? " a las " + o.hora : ""}`))))
     : el("p", { class: "suave" }, "Aún no ha movido nada: compra en la próxima sesión de bolsa."));
   const graves = (D.noticias[0] || { graves: [] }).graves;
   if (graves.length) {
@@ -170,7 +186,7 @@ function carteras() {
   out.push(el("h2", {}, "Movimientos"));
   out.push(pl.operaciones.length ? el("ul", { class: "lista tarjeta" }, pl.operaciones.map((o) => el("li", {},
     el("div", { class: "fila" }, el("span", {}, `${o.lado === "compra" ? "Compra" : "Vende"} ${o.activo}`), el("span", {}, euros(o.importe))),
-    el("div", { class: "suave" }, fecha(o.fecha)), el("div", { class: "motivo" }, o.motivo))))
+    el("div", { class: "suave" }, fecha(o.fecha) + (o.hora ? " a las " + o.hora : "")), el("div", { class: "motivo" }, o.motivo))))
     : el("p", { class: "suave" }, "Aún ninguno."));
   out.push(el("h2", {}, "Lo que piensa cada estrategia"));
   out.push(el("ul", { class: "lista tarjeta" }, pl.motivos.map((m) => el("li", {},
@@ -208,6 +224,10 @@ function aprende() {
     el("p", {}, "Choques del mundo: cuando la bolsa entera cae de golpe (más de 3 veces lo normal), esos días pesan solo un 25 % en la nota ",
       "y nada para jubilar: un susto general no hace mala a una estrategia. Choques vistos desde 2013: ",
       `${(D.choques || []).length}. (Se probó confiar más, tras un choque, en las que mejor se recuperan: salía peor, con caídas mayores, y no se usa.)`),
+    el("p", {}, "Mira cada hora (con precios de hace unos 15 minutos; las criptos, al momento y también en fin de semana). ",
+      "Hay estrategias rápidas que reaccionan el mismo día: siguen lo que sube de golpe, compran lo que cae de golpe esperando el rebote, ",
+      "o venden al momento lo que se desploma. Si una de ellas cambia de idea y mueve más de un 8 % del dinero, «Mi elección» no espera ",
+      "a su revisión: compra o vende en ese momento y te avisa."),
     el("p", {}, "Las estrategias de noticias solo cuentan desde que se empezaron a guardar noticias."))];
   const nac = D.nacidas || [];
   out.push(el("h2", {}, `Estrategias nacidas (${nac.length})`));
