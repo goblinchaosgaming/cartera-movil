@@ -19,7 +19,7 @@ function el(tag, props = {}, ...hijos) {
   for (const h of hijos.flat()) if (h !== null && h !== undefined && h !== false) n.append(h instanceof Node ? h : String(h));
   return n;
 }
-const euros = (x) => Math.round(x).toLocaleString("es-ES") + " €";
+const euros = (x) => (Math.abs(x) < 100 ? x.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : Math.round(x).toLocaleString("es-ES")) + " €";
 const pct = (x, dec = 1) => (x === null || x === undefined) ? "—" :
   (x >= 0 ? "+" : "−") + Math.abs(x * 100).toLocaleString("es-ES", { minimumFractionDigits: dec, maximumFractionDigits: dec }) + " %";
 const signo = (x) => (x > 0.0005 ? "bien" : x < -0.0005 ? "mal" : "");
@@ -116,8 +116,18 @@ function ahoraMismo() {
     suyos.length ? el("p", {}, "Lo que tiene, hoy: ", suyos.map((m) => `${m.activo} ${pct(m.cambio)}`).join(" · ")) : null);
 }
 
+function total() {
+  const pls = Object.values(D.plazos);
+  const metido = 10000 * pls.length, vale = pls.reduce((x, pl) => x + pl.valor, 0);
+  return el("div", { class: "tarjeta" },
+    el("div", { class: "fila" }, el("h3", {}, "Todo junto"), el("span", { class: signo(vale - metido) }, pct(vale / metido - 1))),
+    el("div", { class: "cifra" }, euros(vale)),
+    el("p", { class: "suave" }, `Empezó con ${euros(metido)} de mentira (${euros(10000)} en cada plazo): `,
+      el("span", { class: signo(vale - metido) }, ganancia(vale - metido)), "."));
+}
+
 function inicio() {
-  const out = [];
+  const out = [total()];
   const am = ahoraMismo();
   if (am) out.push(am);
   if ((D.caidas || []).length) {
@@ -158,6 +168,55 @@ function inicio() {
   return out;
 }
 
+function cuando(m) {
+  return fecha(m.fecha) + (m.hora ? " a las " + m.hora : "");
+}
+
+function ganancia(eur, pctx) {
+  if (eur === null || eur === undefined) return "";
+  return `${eur >= 0 ? "+" : "−"}${euros(Math.abs(eur))}` + (pctx === null || pctx === undefined ? "" : ` (${pct(pctx)})`);
+}
+
+function lasPosiciones(pl) {
+  const ps = pl.posiciones;
+  if (!ps || !ps.tiene.length) {
+    return [el("h2", {}, "Lo que va a comprar"),
+      el("ul", { class: "lista tarjeta" }, pl.quiere.map((x) =>
+        el("li", { class: "fila" }, el("span", {}, x.activo), el("span", {}, `${(Math.round(x.peso * 1000) / 10).toLocaleString("es-ES")} %`))))];
+  }
+  const out = [el("h2", {}, "Lo que tiene"),
+    el("div", { class: "tarjeta" },
+      el("div", { class: "fila" }, el("span", {}, "Metido ahora en cosas"), el("span", {}, euros(ps.metido))),
+      el("div", { class: "fila" }, el("span", {}, "Vale ahora"), el("span", {}, euros(ps.vale))),
+      el("div", { class: "fila" }, el("span", {}, "Gana o pierde en lo que tiene"), el("span", { class: signo(ps.vale - ps.metido) }, ganancia(ps.vale - ps.metido, ps.metido ? ps.vale / ps.metido - 1 : null))),
+      el("div", { class: "fila" }, el("span", {}, "Ya ganado o perdido al vender"), el("span", { class: signo(ps.realizado) }, ganancia(ps.realizado))),
+      el("div", { class: "fila" }, el("span", {}, "En efectivo"), el("span", {}, euros(ps.efectivo))),
+      el("p", { class: "suave" }, "Toca cada una para ver cuándo compró y vendió."))];
+  for (const f of ps.tiene) out.push(posicion(f, false));
+  if (ps.vendidas.length) {
+    out.push(el("h2", {}, "Ya vendido del todo"));
+    for (const f of ps.vendidas) out.push(posicion(f, true));
+  }
+  return out;
+}
+
+function posicion(f, vendida) {
+  const det = el("details", { class: "tarjeta posicion" },
+    el("summary", {},
+      el("div", { class: "fila" }, el("h3", {}, f.activo),
+        vendida ? el("span", { class: signo(f.realizado) }, ganancia(f.realizado))
+                : el("span", { class: signo(f.gana) }, pct(f.gana_pct))),
+      vendida ? el("div", { class: "suave" }, "Lo que ganó o perdió al venderlo todo")
+        : el("div", { class: "fila suave" }, el("span", {}, `Metido ${euros(f.metido)} desde el ${fecha(f.desde)}`),
+            el("span", {}, `vale ${euros(f.vale)}`)),
+      !vendida ? el("div", { class: "fila" }, el("span", { class: "suave" }, "Gana o pierde"), el("span", { class: signo(f.gana) }, ganancia(f.gana))) : null,
+      !vendida && f.realizado ? el("div", { class: "motivo" }, `Además, al vender partes: ${ganancia(f.realizado)}`) : null),
+    el("ul", { class: "lista" }, f.movimientos.map((m) => el("li", { class: "fila" },
+      el("span", {}, `${m.lado === "compra" ? "Compra" : "Vende"} · ${cuando(m)}`),
+      el("span", {}, euros(m.importe))))));
+  return det;
+}
+
 function despues(o) {
   const d = o.despues || {};
   const partes = Object.entries(d).filter(([, x]) => x !== null && x !== undefined)
@@ -166,17 +225,19 @@ function despues(o) {
   return el("div", { class: "motivo" }, (o.lado === "compra" ? "Tras comprar · " : "Tras vender (✓ = luego bajó) · ") + partes.join(" · "));
 }
 
-function frasesAcerte(a) {
+function frasesAcerte(a, conEuros) {
   const out = [];
   for (const g of a.grupos || []) {
     for (const [cuando, x] of Object.entries(g.plazos)) {
       if (cuando !== "1 semana" && cuando !== "1 mes") continue;
       const que = g.nombre === "Compras" ? "subió después" : g.nombre === "Ventas" ? "bajó después (pérdida evitada)" : "salió bien";
-      out.push(`${g.nombre}, a ${cuando}: ${x.aciertos} de ${x.n} ${que}; en total ${x.euros >= 0 ? "ganó" : "perdió"} ${euros(Math.abs(x.euros))}.`);
+      out.push(`${g.nombre}, a ${cuando}: ${x.aciertos} de ${x.n} ${que}; ` + (conEuros
+        ? `en total ${x.euros >= 0 ? "ganó" : "perdió"} ${euros(Math.abs(x.euros))}.` : `de media ${pct(x.media)} por operación.`));
     }
     if (g.frente_a_esperar) {
       const f = g.frente_a_esperar;
-      out.push(`Moverse sin esperar a la revisión salió mejor que esperar ${f.mejor} de ${f.n} veces (${f.euros >= 0 ? "+" : "−"}${euros(Math.abs(f.euros))}).`);
+      out.push(`Moverse sin esperar a la revisión salió mejor que esperar ${f.mejor} de ${f.n} veces` +
+        (conEuros ? ` (${f.euros >= 0 ? "+" : "−"}${euros(Math.abs(f.euros))}).` : "."));
     }
   }
   return out;
@@ -184,7 +245,7 @@ function frasesAcerte(a) {
 
 function acerte(a) {
   if (!a) return el("p", { class: "suave" }, "Aún sin datos.");
-  const real = frasesAcerte(a.real), ens = frasesAcerte(a.ensayo);
+  const real = frasesAcerte(a.real, true), ens = frasesAcerte(a.ensayo, false);
   return el("div", { class: "tarjeta" },
     el("p", {}, "Cada compra y venta se revisa después: una compra acierta si luego sube; una venta, si luego baja (se evitó la pérdida). ",
       "Es lo mismo que preguntarse si habría sido mejor esperar."),
@@ -205,9 +266,7 @@ function carteras() {
       el("div", { class: "fila" }, el("h3", {}, `Mi elección · ${pl.nombre}`), el("span", { class: signo(pl.rentabilidad) }, pct(pl.rentabilidad))),
       el("div", { class: "cifra" }, euros(pl.valor)), el("p", { class: "suave" }, frente(pl)),
       el("p", { class: "suave" }, `En el ensayo desde 2013: ${pct(pl.ensayo.anual)} al año (la bolsa ${pct(pl.ensayo.referencia_anual)}), peor caída ${pct(pl.ensayo.peor_caida, 0)}.`)),
-    el("h2", {}, pl.reparto.length ? "Lo que tiene" : "Lo que va a comprar"),
-    el("ul", { class: "lista tarjeta" }, (pl.reparto.length ? pl.reparto : pl.quiere).map((x) =>
-      el("li", { class: "fila" }, el("span", {}, x.activo), el("span", {}, `${(Math.round(x.peso * 1000) / 10).toLocaleString("es-ES")} %`)))),
+    ...lasPosiciones(pl),
     el("h2", {}, "En quién confía"),
     el("p", { class: "suave" }, "Reparte el dinero según cómo le ha ido a cada estrategia. La nota es lo que ganó por cada unidad de susto."),
     el("ul", { class: "lista tarjeta" }, pl.estrategias.slice(0, 12).map((e) => el("li", {},

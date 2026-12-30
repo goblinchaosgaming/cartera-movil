@@ -42,3 +42,7 @@ nav button.activo { background: var(--tarjeta); }
 .aviso { border-color: var(--aviso); }
 .motivo { color: var(--suave); font-size: .88rem; margin-top: 2px; }
 .lista.tarjeta { padding: 4px 14px; }
+details.posicion summary { list-style: none; cursor: pointer; }
+details.posicion summary::-webkit-details-marker { display: none; }
+details.posicion[open] summary { border-bottom: 1px solid var(--borde); padding-bottom: 8px; margin-bottom: 4px; }
+details.posicion .lista li { padding: 7px 0; font-size: .9rem; }
