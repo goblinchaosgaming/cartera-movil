@@ -106,7 +106,7 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
 // ---------- vistas ----------
 function pintar() {
   const v = document.getElementById("vista");
-  v.replaceChildren(...({ inicio, carteras, noticias, aprende })[vista]());
+  v.replaceChildren(...({ inicio, carteras, explorar, noticias, aprende })[vista]());
 }
 
 function frente(pl) {
@@ -225,6 +225,57 @@ function lasPosiciones(pl) {
   return out;
 }
 
+function dentroDe(f) {
+  const d = f.dentro;
+  return el("div", {},
+    el("h3", { style: "margin-top:8px" }, `Dentro hay (fondo ${d.fondo}, sus 10 mayores empresas)`),
+    el("ul", { class: "lista" }, [
+      ...d.empresas.map((e) => el("li", { class: "fila" },
+        el("span", {}, `${e.nombre}`, e.simbolo ? el("span", { class: "suave" }, ` ${e.simbolo}`) : null),
+        el("span", {}, `${euros(e.euros)} · ${(e.peso * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} %`))),
+      d.resto_peso > 0.005 ? el("li", { class: "fila suave" }, el("span", {}, "El resto de empresas del fondo"),
+        el("span", {}, `${euros(d.resto_euros)} · ${Math.round(d.resto_peso * 100)} %`)) : null]));
+}
+
+function cambio(x) {
+  return x === null || x === undefined ? "—" : pct(x);
+}
+
+function filaValor(v, conQueEs) {
+  return el("li", {},
+    el("div", { class: "fila" }, el("span", {}, v.nombre || v.activo, v.simbolo ? el("span", { class: "suave" }, ` ${v.simbolo}`) : null),
+      v.tiene > 0.5 ? el("span", { class: "etiqueta nueva" }, `tienes ${euros(v.tiene)}`) : null),
+    conQueEs && v.que_es ? el("div", { class: "motivo" }, v.que_es) : null,
+    el("div", { class: "suave" }, `Hoy ${cambio(v.hoy)} · 1 mes ${cambio(v.r1)} · 6 meses ${cambio(v.r6)} · 1 año ${cambio(v.r12)}`));
+}
+
+function explorar() {
+  const X = D.explorar || {};
+  const out = [];
+  if (X.mercado) {
+    const e = X.mercado.estudiados;
+    out.push(el("div", { class: "tarjeta" }, el("h3", {}, "Todo el mercado"),
+      el("p", {}, `Cada día estudia ${(e.acciones + e.etf + e.cripto).toLocaleString("es-ES")} valores: ${e.acciones.toLocaleString("es-ES")} acciones, `,
+        `${e.etf.toLocaleString("es-ES")} fondos cotizados (ETF) y ${e.cripto} criptomonedas de EE. UU. y Coinbase que se negocian de verdad.`),
+      el("p", { class: "suave" }, `Datos del ${fecha(X.mercado.datos_del)}. Faltan las acciones europeas.`)));
+    for (const l of X.mercado.listas) {
+      if (!l.valores.length) continue;
+      out.push(el("details", { class: "tarjeta posicion" }, el("summary", {}, el("div", { class: "fila" }, el("h3", {}, l.nombre), el("span", { class: "suave" }, `${l.valores.length}`))),
+        el("ul", { class: "lista" }, l.valores.map((v) => filaValor(v, false)))));
+    }
+  } else {
+    out.push(el("div", { class: "tarjeta" }, el("h3", {}, "Todo el mercado"),
+      el("p", { class: "suave" }, "El primer estudio de todo el mercado aún se está preparando (descarga la historia de miles de valores).")));
+  }
+  out.push(el("h2", {}, "Tecnologías emergentes"));
+  out.push(el("ul", { class: "lista tarjeta" }, (X.emergentes || []).map((v) => filaValor(v, true))));
+  out.push(el("h2", {}, "Oro, plata y materias primas"));
+  out.push(el("ul", { class: "lista tarjeta" }, (X.materias || []).map((v) => filaValor(v, true))));
+  out.push(el("h2", {}, "Criptomonedas"));
+  out.push(el("ul", { class: "lista tarjeta" }, (X.criptos || []).map((v) => filaValor(v, false))));
+  return out;
+}
+
 function posicion(f, vendida) {
   const det = el("details", { class: "tarjeta posicion" },
     el("summary", {},
@@ -236,6 +287,9 @@ function posicion(f, vendida) {
             el("span", {}, `vale ${euros(f.vale)}`)),
       !vendida ? el("div", { class: "fila" }, el("span", { class: "suave" }, "Gana o pierde"), el("span", { class: signo(f.gana) }, ganancia(f.gana))) : null,
       !vendida && f.realizado ? el("div", { class: "motivo" }, `Además, al vender partes: ${ganancia(f.realizado)}`) : null),
+    f.es ? el("p", { class: "motivo" }, f.es) : null,
+    f.dentro ? dentroDe(f) : null,
+    el("h3", { style: "margin-top:8px" }, "Compras y ventas"),
     el("ul", { class: "lista" }, f.movimientos.map((m) => el("li", { class: "fila" },
       el("span", {}, `${m.lado === "compra" ? "Compra" : "Vende"} · ${cuando(m)}`, m.extra ? el("span", { class: "etiqueta nueva" }, "extra") : null),
       el("span", {}, euros(m.importe))))));
