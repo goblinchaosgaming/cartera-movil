@@ -165,7 +165,7 @@ const QUE_ES = {
   corto: "Mueve el dinero cada semana, siguiendo lo que más sube.",
   medio: "Lo revisa cada mes y aguanta más las cosas.",
   largo: "Casi no toca nada: lo revisa cada tres meses.",
-  cripto: "Solo criptomonedas: bitcoin, las conocidas y las que están despegando. Cuando caen todas, guarda el dinero sin invertir.",
+  cripto: "Solo criptomonedas: las mira todas cada día. Mete más o saca dinero según suban o bajen, y cuando caen guarda el dinero sin invertir.",
   cazadora: "Empresas sueltas pequeñas, medianas y recién llegadas a bolsa que están despegando. La que más puede subir y también la que más puede caer.",
 };
 
@@ -354,7 +354,7 @@ function movimientos() {
     ul.append(el("li", {}, el("details", {}, el("summary", {},
       el("div", { class: "fila" }, el("span", {}, el("span", { class: o.lado === "compra" ? "bien" : "mal" }, o.lado === "compra" ? "Compra " : "Vende "), o.activo), el("span", {}, euros(o.importe))),
       el("div", { class: "suave" }, o.cartera + (o.hora ? ` · ${o.hora}` : ""))),
-      el("div", { class: "motivo" }, o.motivo), despues(o))));
+      o.momento ? el("div", {}, o.momento) : null, el("div", { class: "motivo" }, o.motivo), despues(o))));
   }
   return out;
 }
@@ -387,8 +387,8 @@ function explorar() {
     const e = X.mercado.estudiados;
     out.push(el("div", { class: "tarjeta" }, el("h3", {}, "Todo el mercado"),
       el("p", {}, `Cada día estudia ${(e.acciones + e.etf + e.cripto).toLocaleString("es-ES")} valores: ${e.acciones.toLocaleString("es-ES")} acciones, `,
-        `${e.etf.toLocaleString("es-ES")} fondos cotizados (ETF) y ${e.cripto} criptomonedas de EE. UU. y Coinbase que se negocian de verdad.`),
-      el("p", { class: "suave" }, `Datos del ${fecha(X.mercado.datos_del)}. Faltan las acciones europeas.`)));
+        `${e.etf.toLocaleString("es-ES")} fondos cotizados (ETF) y ${e.cripto} criptomonedas. Son todas las que se compran y venden de verdad: las que mueven menos de un millón de dólares al día se quedan fuera, porque no podrías venderlas.`),
+      el("p", { class: "suave" }, `Datos del ${fecha(X.mercado.datos_del)}. Las acciones son las que cotizan en EE. UU. (también muchas extranjeras); de otros países se compra su bolsa entera con un fondo.`)));
     for (const l of X.mercado.listas) {
       if (!l.valores.length) continue;
       out.push(el("details", { class: "tarjeta posicion" }, el("summary", {}, el("div", { class: "fila" }, el("h3", {}, l.nombre), el("span", { class: "suave" }, `${l.valores.length}`))),
@@ -398,6 +398,8 @@ function explorar() {
     out.push(el("div", { class: "tarjeta" }, el("h3", {}, "Todo el mercado"),
       el("p", { class: "suave" }, "El primer estudio de todo el mercado aún se está preparando (descarga la historia de miles de valores).")));
   }
+  out.push(el("h2", {}, "Bolsas del mundo"));
+  out.push(el("ul", { class: "lista tarjeta" }, (X.paises || []).map((v) => filaValor(v, false))));
   out.push(el("h2", {}, "Tecnologías emergentes"));
   out.push(el("ul", { class: "lista tarjeta" }, (X.emergentes || []).map((v) => filaValor(v, true))));
   out.push(el("h2", {}, "Oro, plata y materias primas"));
@@ -447,7 +449,31 @@ function acerte(a) {
       "Lo aprende solo: lo sube cuando adelantarse viene saliendo peor que esperar y lo baja cuando sale mejor."));
 }
 
+let verNot = "mundo";
 function noticias() {
+  const tiene = new Map();
+  for (const f of todas()) tiene.set(f.clave, (tiene.get(f.clave) || 0) + f.vale);
+  const segs = el("div", { class: "segmentos" }, [["mundo", "Mundo"], ["cripto", "Cripto"], ["oficiales", "Oficiales"]].map(([k, n]) =>
+    el("button", { class: verNot === k ? "activo" : "", onclick: () => { verNot = k; pintar(); } }, n)));
+  if (verNot === "oficiales") return [segs, ...oficiales()];
+  const xs = (D.mundo || []).filter((n) => (n.zona === "Cripto") === (verNot === "cripto"))
+    .map((n) => ({ ...n, toca: n.claves.map((c, k) => [n.activos[k], tiene.get(c) || 0]).filter(([, x]) => x >= 1).sort((a, b) => b[1] - a[1]) }));
+  const out = [segs, el("p", { class: "suave" }, verNot === "cripto" ? "Noticias del mundo cripto, lo más nuevo primero."
+    : "Noticias de China, Rusia, Europa, Asia, EE. UU. y materias primas que tocan algo que tienes."),
+    el("p", { class: "suave" }, "La app dice a qué pueden afectar, no si subirá o bajará. Las marcadas «importante» son guerras, sanciones, aranceles, hackeos y similares.")];
+  let dia = null, ul = null;
+  for (const n of xs.filter((x) => verNot === "cripto" || x.toca.length)) {
+    const d = new Date(n.publicada), f = d.toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric" });
+    if (f !== dia) { dia = f; ul = el("ul", { class: "lista tarjeta" }); out.push(el("h2", {}, f), ul); }
+    ul.append(el("li", {}, el("div", {}, enlace(n.url, n.titulo), n.grave ? el("span", { class: "etiqueta nueva" }, "importante") : null),
+      el("div", { class: "suave" }, `${n.medio} · ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}${n.idioma === "en" ? " · en inglés" : ""}`),
+      n.toca.length ? el("div", { class: "motivo" }, "Puede afectar a: ", n.toca.slice(0, 4).map(([a, x]) => `${a} (tienes ${euros(x)})`).join(" · ")) : null));
+  }
+  if (!ul) out.push(el("p", {}, "Aún no hay noticias guardadas."));
+  return out;
+}
+
+function oficiales() {
   const out = [el("p", { class: "suave" }, "Comunicados oficiales: los de las empresas a la SEC (EE. UU.) y los de la Fed y el BCE. ",
     "Solo se marcan como graves quiebras, impagos, ciberataques, pérdidas de valor y cuentas que hay que rehacer.")];
   if (!D.noticias.length) out.push(el("p", {}, "Aún no hay noticias guardadas."));
