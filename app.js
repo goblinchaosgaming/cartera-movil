@@ -165,10 +165,12 @@ const QUE_ES = {
   corto: "Mueve el dinero cada semana, siguiendo lo que más sube.",
   medio: "Lo revisa cada mes y aguanta más las cosas.",
   largo: "Casi no toca nada: lo revisa cada tres meses.",
+  cripto: "Solo criptomonedas: bitcoin, las conocidas y las que están despegando. Cuando caen todas, guarda el dinero sin invertir.",
   cazadora: "Empresas sueltas pequeñas, medianas y recién llegadas a bolsa que están despegando. La que más puede subir y también la que más puede caer.",
 };
 
 function inicio() {
+  if (plazoSel === "_criptos") return criptos();
   if (plazoSel) return cartera(plazoSel);
   const pls = Object.entries(D.plazos), vale = valeTodo(), metido = pls.reduce((x, [, pl]) => x + aportado(pl), 0);
   const t = porTipo(), { lista } = porEmpresa(todas());
@@ -179,8 +181,9 @@ function inicio() {
     (D.caidas || []).length ? el("div", { class: "tarjeta aviso" }, el("h3", {}, "⚠ Hoy cae mucho"),
       el("ul", { class: "lista" }, D.caidas.slice(0, 4).map((c) => el("li", { class: "fila" }, el("span", {}, c.activo), el("span", { class: "mal" }, pct(c.caida)))))) : null,
     el("h2", {}, "En qué está tu dinero"),
-    el("ul", { class: "lista tarjeta" }, Object.entries(t).filter(([, x]) => x > 0.5).map(([k, x]) => el("li", k === "empresas" ? { class: "toca", onclick: () => ir("empresas") } : {},
-      el("div", { class: "fila" }, el("span", {}, TIPOS[k], k === "empresas" ? el("span", { class: "flecha" }, "›") : null), el("span", {}, `${euros(x)} · ${porc(x / vale)}`)),
+    el("ul", { class: "lista tarjeta" }, Object.entries(t).filter(([, x]) => x > 0.5).map(([k, x]) => el("li", k === "empresas" ? { class: "toca", onclick: () => ir("empresas") }
+      : k === "cripto" ? { class: "toca", onclick: () => { plazoSel = "_criptos"; pintar(); window.scrollTo(0, 0); } } : {},
+      el("div", { class: "fila" }, el("span", {}, TIPOS[k], k === "empresas" || k === "cripto" ? el("span", { class: "flecha" }, "›") : null), el("span", {}, `${euros(x)} · ${porc(x / vale)}`)),
       el("div", { class: "barra" }, el("span", { style: `width:${100 * x / vale}%` }))))),
     el("h2", {}, "Las empresas donde más tienes"),
     el("ul", { class: "lista tarjeta" }, lista.slice(0, 10).map(filaEmpresa)),
@@ -260,13 +263,31 @@ function sectores(fs) {
   });
 }
 
+// ---------- todas tus criptos juntas ----------
+function criptos() {
+  const m = new Map();
+  for (const f of todas().filter((x) => x.tipo === "cripto")) {
+    const c = m.get(f.clave) || { nombre: f.activo, vale: 0, metido: 0, donde: [] };
+    c.vale += f.vale; c.metido += f.metido; c.donde.push([f.cartera, f.vale]);
+    m.set(f.clave, c);
+  }
+  const xs = [...m.values()].sort((a, b) => b.vale - a.vale), vale = xs.reduce((x, c) => x + c.vale, 0), metido = xs.reduce((x, c) => x + c.metido, 0);
+  return [el("button", { class: "volver", onclick: () => { plazoSel = null; pintar(); window.scrollTo(0, 0); } }, "‹ Volver"),
+    el("div", { class: "tarjeta" }, el("div", { class: "suave" }, "Tienes en criptomonedas"), el("div", { class: "grande" }, euros(vale)),
+      el("div", { class: signo(vale - metido) }, ganancia(vale - metido, metido ? vale / metido - 1 : null))),
+    ...xs.map((c) => el("details", { class: "tarjeta posicion" }, el("summary", {},
+      el("div", { class: "fila" }, el("h3", {}, c.nombre), el("span", {}, euros(c.vale))),
+      el("div", { class: "fila suave" }, el("span", {}, `Puso ${euros(c.metido)}`), el("span", { class: signo(c.vale - c.metido) }, ganancia(c.vale - c.metido, c.metido ? c.vale / c.metido - 1 : null)))),
+      c.donde.map(([d, x]) => el("div", { class: "fila motivo" }, el("span", {}, `En ${d}`), el("span", {}, euros(x))))))];
+}
+
 // ---------- una cartera por dentro ----------
 function cartera(k) {
   const pl = D.plazos[k], ps = pl.posiciones, out = [
     el("button", { class: "volver", onclick: () => { plazoSel = null; pintar(); window.scrollTo(0, 0); } }, "‹ Volver"),
     el("div", { class: "tarjeta" }, el("h3", {}, pl.nombre), el("div", { class: "grande" }, euros(pl.valor)),
       el("div", { class: signo(pl.rentabilidad) }, ganancia(pl.valor - aportado(pl), pl.rentabilidad)),
-      el("p", { class: "suave" }, QUE_ES[k]), el("p", { class: "suave" }, frente(pl)),
+      el("p", { class: "suave" }, QUE_ES[k]), el("p", { class: "suave" }, frente(pl, k === "cripto" ? "bitcoin" : "la bolsa entera")),
       aportado(pl) > 10000 ? el("p", { class: "suave" }, `Has puesto ${euros(aportado(pl))}: los 10.000 € del principio y ${euros(aportado(pl) - 10000)} extra. El porcentaje es lo que han rendido los del principio.`) : null),
     el("h2", {}, `Lo que tiene (${ps.tiene.length})`)];
   if (!ps.tiene.length) {
@@ -281,10 +302,10 @@ function cartera(k) {
   return out;
 }
 
-function frente(pl) {
+function frente(pl, quien) {
   const ref = pl.referencia.length ? pl.referencia[pl.referencia.length - 1][1] / 10000 - 1 : 0, dif = pl.rentabilidad - ref;
-  if (Math.abs(dif) < 0.0005) return "Va igual que la bolsa entera.";
-  return `Va ${Math.abs(dif * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} puntos ${dif > 0 ? "mejor" : "peor"} que la bolsa entera (${pct(ref)}).`;
+  if (Math.abs(dif) < 0.0005) return `Va igual que ${quien}.`;
+  return `Va ${Math.abs(dif * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} puntos ${dif > 0 ? "mejor" : "peor"} que ${quien} (${pct(ref)}).`;
 }
 
 function deQueVa(f) {
@@ -300,7 +321,7 @@ function deQueVa(f) {
 function posicion(f, vendida) {
   const dq = deQueVa(f);
   return el("details", { class: "tarjeta posicion" }, el("summary", {},
-    el("div", { class: "fila" }, el("h3", {}, f.activo, f.simbolo ? el("span", { class: "suave" }, ` ${f.simbolo}`) : null), el("span", {}, vendida ? ganancia(f.realizado) : euros(f.vale))),
+    el("div", { class: "fila" }, el("h3", {}, f.activo, f.simbolo ? el("span", { class: "suave" }, ` ${f.simbolo.replace(/-USD$/, "")}`) : null), el("span", {}, vendida ? ganancia(f.realizado) : euros(f.vale))),
     vendida ? null : el("div", { class: "fila suave" }, el("span", {}, `Puso ${euros(f.metido)}`), el("span", { class: signo(f.gana) }, ganancia(f.gana, f.gana_pct)))),
     dq ? el("p", { class: "motivo" }, dq) : null,
     f.realizado && !vendida ? el("p", { class: "motivo" }, `Al vender partes: ${ganancia(f.realizado)}`) : null,
@@ -310,7 +331,7 @@ function posicion(f, vendida) {
 
 function comoDecide(pl) {
   return [
-    pl.ensayo.anual !== null ? el("p", { class: "suave" }, `En el ensayo desde 2013: ${pct(pl.ensayo.anual)} al año (la bolsa ${pct(pl.ensayo.referencia_anual)}), peor caída ${pct(pl.ensayo.peor_caida, 0)}.`) : null,
+    pl.ensayo.anual !== null ? el("p", { class: "suave" }, `En el ensayo desde 2013: ${pct(pl.ensayo.anual)} al año (${pl.nombre === "Criptomonedas" ? "bitcoin" : "la bolsa"} ${pct(pl.ensayo.referencia_anual)}), peor caída ${pct(pl.ensayo.peor_caida, 0)}.`) : null,
     el("h3", {}, "En qué estrategias confía"),
     el("ul", { class: "lista" }, pl.estrategias.slice(0, 10).map((e) => el("li", {},
       el("div", { class: "fila" }, el("span", {}, e.nombre), el("span", {}, `${Math.round(e.confianza * 100)} %`)), el("div", { class: "motivo" }, e.idea)))),
@@ -474,7 +495,7 @@ function aprende() {
   out.push(el("h2", {}, "Ensayo desde 2013"));
   out.push(el("ul", { class: "lista tarjeta" }, Object.values(D.plazos).filter((pl) => pl.ensayo.anual !== null).map((pl) => el("li", {},
     el("div", { class: "fila" }, el("span", {}, pl.nombre), el("span", {}, `${pct(pl.ensayo.anual)} al año`)),
-    el("div", { class: "motivo" }, `La bolsa entera: ${pct(pl.ensayo.referencia_anual)} al año · peor caída de Mi elección ${pct(pl.ensayo.peor_caida, 0)}`)))));
+    el("div", { class: "motivo" }, `${pl.nombre === "Criptomonedas" ? "Solo bitcoin" : "La bolsa entera"}: ${pct(pl.ensayo.referencia_anual)} al año · peor caída de Mi elección ${pct(pl.ensayo.peor_caida, 0)}`)))));
   out.push(el("p", { class: "suave" }, "El ensayo usa precios reales, pero mirar el pasado sabiendo lo que pasó favorece a lo que salió bien (por ejemplo, bitcoin). Lo que vale es lo que pase desde ahora."));
   out.push(el("button", { style: "margin-top:20px;width:100%", onclick: () => { localStorage.removeItem(LLAVE); location.reload(); } }, "Olvidar la llave en este móvil"));
   return out;
