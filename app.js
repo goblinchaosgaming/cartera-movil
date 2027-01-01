@@ -267,7 +267,7 @@ function sectores(fs) {
 function criptos() {
   const X = D.explorar?.criptos || [], ficha = new Map(X.map((c) => [c.clave, c])), m = new Map();
   for (const f of todas().filter((x) => x.tipo === "cripto")) {
-    const c = m.get(f.clave) || { nombre: f.activo, es: f.es, grafica: f.grafica, vale: 0, metido: 0, donde: [] };
+    const c = m.get(f.clave) || { nombre: f.activo, es: f.es, grafica: f.grafica, prob: f.prob, vale: 0, metido: 0, donde: [] };
     c.vale += f.vale; c.metido += f.metido; c.donde.push([f.cartera, f.vale]);
     m.set(f.clave, c);
   }
@@ -283,6 +283,7 @@ function criptos() {
       el("div", { class: "fila suave" }, el("span", {}, `Puso ${euros(c.metido)}`), el("span", { class: signo(c.vale - c.metido) }, ganancia(c.vale - c.metido, c.metido ? c.vale / c.metido - 1 : null)))),
       c.es ? el("p", { class: "motivo" }, c.es) : null,
       c.grafica ? el("p", { class: "motivo" }, `Su gráfica: ${c.grafica}`) : null,
+      probable(c.prob),
       c.donde.map(([d, x]) => el("div", { class: "fila motivo" }, el("span", {}, `En ${d}`), el("span", {}, euros(x)))))),
     el("h2", {}, `Tu lista (${X.length})`), el("p", { class: "suave" }, "Solo invierte en estas. Toca un grupo para ver qué hace cada una."),
     ...[...grupos].map(([g, cs]) => el("details", { class: "tarjeta posicion" }, el("summary", {},
@@ -317,6 +318,38 @@ function frente(pl, quien) {
   return `Va ${Math.abs(dif * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} puntos ${dif > 0 ? "mejor" : "peor"} que ${quien} (${pct(ref)}).`;
 }
 
+const deCien = (x) => x < 0.01 ? "menos del 1 %" : `${Math.round(x * 100)} %`;
+// probabilidad de ganar y de perder, en una frase por plazo
+function probable(q) {
+  if (!q) return null;
+  const linea = (k, t) => q[k] ? el("div", { class: "motivo" }, `${t}: sube ${deCien(q[k].sube)}, baja ${deCien(1 - q[k].sube)}. `,
+    `Subir más de un 5 %: ${deCien(q[k].mas5)}. Caer más de un 5 %: ${deCien(q[k].menos5)}.`) : null;
+  return el("div", {}, el("div", { class: "motivo" }, "Probabilidad de"), linea("1 día", "· Próximo día"), linea("1 semana", "· Una semana"), linea("1 mes", "· Un mes"), linea("1 año", "· Un año"));
+}
+
+function probabilidades() {
+  const P = D.probabilidad || {}, t = P.total, vale = valeTodo();
+  const tramo = (k, n) => el("li", {}, el("div", { class: "fila" }, el("span", {}, n), el("span", {}, `gana ${deCien(t[k].sube)} · pierde ${deCien(1 - t[k].sube)}`)),
+    el("div", { class: "motivo" }, `8 de cada 10 veces acabará entre ${ganancia(t[k].de * vale)} y ${ganancia(t[k].a * vale)}.`));
+  return [t ? el("h2", {}, "Todo tu dinero junto") : null,
+    t ? el("ul", { class: "lista tarjeta" }, tramo("1 día", "Próximo día"), tramo("1 semana", "Una semana"), tramo("1 mes", "Un mes")) : null,
+    el("h2", {}, "Lo que más probabilidad tiene de subir"),
+    el("p", { class: "suave" }, "Ordenado por la probabilidad de ganar en un mes. Cuanto más tiempo se aguanta la bolsa, más probable es ganar. Más probable no quiere decir que gane más dinero."),
+    ...(P.mejores || []).map((m) => el("details", { class: "tarjeta posicion" }, el("summary", {},
+      el("div", { class: "fila" }, el("h3", {}, m.activo), el("span", {}, deCien(m.prob["1 mes"].sube))),
+      el("div", { class: "suave" }, `A un año: ${deCien(m.prob["1 año"].sube)}` + (m.tiene >= 1 ? ` · tienes ${euros(m.tiene)}` : ""))), probable(m.prob))),
+    el("h2", {}, "¿Se cumple?"), examenProb()];
+}
+
+function examenProb() {
+  const E = D.probabilidad?.examen || {}, nombres = { bolsa: "Bolsa, sectores y países", criptos: "Criptomonedas" };
+  return el("div", { class: "tarjeta" }, el("p", {}, "Comprueba si se cumple lo que habría dicho en los dos últimos años."),
+    ...Object.entries(E).flatMap(([g, x]) => [el("h3", { style: "margin-top:10px" }, nombres[g] || g),
+      ...Object.entries(x).map(([k, v]) => el("p", { class: "motivo" }, `A ${k}: dijo que subiría el ${deCien(v.sube[0])} de las veces y subió el ${deCien(v.sube[1])}. `,
+        `Más de +5 %: dijo ${deCien(v.mas5[0])}, pasó ${deCien(v.mas5[1])}. Más de −5 %: dijo ${deCien(v.menos5[0])}, pasó ${deCien(v.menos5[1])}.`))]),
+    el("p", { class: "suave" }, "Cuánto se puede mover algo se calcula bastante bien. Si sube o baja se sabe poco, y menos a corto plazo: por eso sale cerca del 50 %."));
+}
+
 function deQueVa(f) {
   const x = f.ficha;
   if (f.tipo === "empresa" && x) {
@@ -334,6 +367,7 @@ function posicion(f, vendida) {
     vendida ? null : el("div", { class: "fila suave" }, el("span", {}, `Puso ${euros(f.metido)}`), el("span", { class: signo(f.gana) }, ganancia(f.gana, f.gana_pct)))),
     dq ? el("p", { class: "motivo" }, dq) : null,
     f.grafica && !vendida ? el("p", { class: "motivo" }, `Su gráfica: ${f.grafica}`) : null,
+    vendida ? null : probable(f.prob),
     f.realizado && !vendida ? el("p", { class: "motivo" }, `Al vender partes: ${ganancia(f.realizado)}`) : null,
     el("ul", { class: "lista" }, f.movimientos.map((m) => el("li", { class: "fila" },
       el("span", {}, `${m.lado === "compra" ? "Compró" : "Vendió"} · ${cuando(m)}`, m.extra ? el("span", { class: "etiqueta nueva" }, "extra") : null), el("span", {}, euros(m.importe))))));
@@ -371,7 +405,8 @@ function movimientos() {
 
 // ---------- más ----------
 function mas() {
-  const S = { explorar: ["Lo que está vigilando", "Empresas, fondos, criptos y metales que estudia cada día", explorar],
+  const S = { probables: ["Probabilidad de ganar y de perder", "De todo tu dinero y de cada cosa, y si luego se cumple", probabilidades],
+    explorar: ["Lo que está vigilando", "Empresas, fondos, criptos y metales que estudia cada día", explorar],
     aprende: ["Cómo aprende", "Las reglas, el ensayo desde 2013 y la llave de este móvil", aprende] };
   if (masSel) return [el("button", { class: "volver", onclick: () => { masSel = null; pintar(); window.scrollTo(0, 0); } }, "‹ Volver"), ...S[masSel][2]()];
   return [el("ul", { class: "lista tarjeta" }, Object.entries(S).map(([k, [t, d]]) =>
@@ -387,6 +422,8 @@ function filaValor(v, conQueEs) {
     el("div", { class: "fila" }, el("span", {}, v.nombre || v.activo, v.simbolo ? el("span", { class: "suave" }, ` ${v.simbolo}`) : null),
       v.tiene > 0.5 ? el("span", { class: "etiqueta nueva" }, `tienes ${euros(v.tiene)}`) : null),
     conQueEs && v.que_es ? el("div", { class: "motivo" }, v.que_es) : null,
+    v.prob ? el("div", { class: "motivo" }, "Probabilidad de subir: " + [["1 día", "un día"], ["1 mes", "un mes"], ["1 año", "un año"]].filter(([k]) => v.prob[k])
+      .map(([k, t]) => `${t} ${deCien(v.prob[k].sube)}`).join(" · ")) : null,
     v.grafica ? el("div", { class: "motivo" }, `Su gráfica: ${v.grafica}`) : null,
     el("div", { class: "suave" }, `Hoy ${cambio(v.hoy)} · 1 mes ${cambio(v.r1)} · 6 meses ${cambio(v.r6)} · 1 año ${cambio(v.r12)}`));
 }
