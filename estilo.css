@@ -46,3 +46,17 @@ details.posicion summary { list-style: none; cursor: pointer; }
 details.posicion summary::-webkit-details-marker { display: none; }
 details.posicion[open] summary { border-bottom: 1px solid var(--borde); padding-bottom: 8px; margin-bottom: 4px; }
 details.posicion .lista li { padding: 7px 0; font-size: .9rem; }
+/* 01/01/2027: app rehecha para que se entienda de un vistazo */
+.grande { font-size: 2.3rem; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.fila > span:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fila > span:first-child, .fila > h3 { min-width: 0; overflow-wrap: anywhere; }
+.toca { cursor: pointer; }
+.toca .flecha { color: var(--suave); margin-left: 8px; }
+button.volver { border: 0; background: transparent; color: var(--acento); padding: 8px 0; }
+button.ancho { width: 100%; margin: 10px 0; }
+input.buscar { width: 100%; background: var(--tarjeta); color: var(--texto); border: 1px solid var(--borde); border-radius: 10px; padding: 12px; font: inherit; }
+.etiqueta.directa { color: var(--bien); border-color: var(--bien); }
+.lista details summary { list-style: none; cursor: pointer; }
+.lista details summary::-webkit-details-marker { display: none; }
+.lista details[open] summary { margin-bottom: 6px; }
+.dentro { border-left: 2px solid var(--borde); padding-left: 10px; margin-top: 6px; }

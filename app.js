@@ -5,7 +5,9 @@
 const LLAVE = "cartera-llave";
 let D = null;
 let vista = "inicio";
-let plazoSel = "corto";
+let plazoSel = null;      // en «Inicio»: la cartera abierta (o ninguna)
+let modoEmp = "empresas"; // en «Empresas»: lista de empresas o por sectores
+let busca = "", cuantas = 50, masSel = null;
 
 // ---------- utilidades ----------
 function el(tag, props = {}, ...hijos) {
@@ -36,6 +38,9 @@ async function descifrar(caja, llave) {
   const clave = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: b64(caja.sal), iterations: caja.iter },
     base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
   const claro = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(caja.iv) }, clave, b64(caja.datos));
+  if (caja.z === "gzip") {
+    return JSON.parse(await new Response(new Blob([claro]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+  }
   return JSON.parse(new TextDecoder().decode(claro));
 }
 
@@ -57,16 +62,19 @@ async function abrir() {
   document.getElementById("candado").hidden = true;
   document.getElementById("app").hidden = false;
   document.getElementById("menu").hidden = false;
-  document.getElementById("actualizado").textContent =
-    `Precios del ${fecha(D.datos_del)} · actualizado ${fecha(D.actualizado)} ${D.actualizado.slice(11, 16)}`;
+  ponerHora();
   pintar();
+}
+
+function ponerHora() {
+  document.getElementById("actualizado").textContent = `Dinero de mentira · actualizado el ${fecha(D.actualizado)} a las ${D.actualizado.slice(11, 16)}`;
 }
 
 // se refresca sola mientras está abierta (cada 2 minutos) y al volver a ella; solo repinta si hay datos nuevos
 let ultimaCaja = null;
 async function refrescar() {
   const llave = localStorage.getItem(LLAVE);
-  if (!llave || document.hidden || !D) return;
+  if (!llave || document.hidden || !D || document.activeElement?.id === "buscar") return;
   try {
     const caja = await (await fetch("datos.json?t=" + Date.now(), { cache: "no-store" })).json();
     if (caja.datos === ultimaCaja) return;
@@ -74,8 +82,7 @@ async function refrescar() {
     ultimaCaja = caja.datos;
     const abiertas = [...document.querySelectorAll("details[open] h3")].map((h) => h.textContent);
     const y = window.scrollY;
-    document.getElementById("actualizado").textContent =
-      `Precios del ${fecha(D.datos_del)} · actualizado ${fecha(D.actualizado)} ${D.actualizado.slice(11, 16)}`;
+    ponerHora();
     pintar();
     document.querySelectorAll("details").forEach((d) => { if (abiertas.includes(d.querySelector("h3")?.textContent)) d.open = true; });
     window.scrollTo(0, y);
@@ -98,143 +105,246 @@ document.getElementById("form-llave").addEventListener("submit", (ev) => {
   if (v) { localStorage.setItem(LLAVE, v); abrir(); }
 });
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
-  vista = b.dataset.vista;
+  vista = b.dataset.vista; plazoSel = null; masSel = null;
   document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("activo", x === b));
   pintar(); window.scrollTo(0, 0);
 }));
 
+// ---------- cuentas: en qué está metido cada euro ----------
+const TIPOS = { empresas: "Empresas", bonos: "Bonos de EE. UU.", materias: "Oro y materias primas", cripto: "Criptomonedas", efectivo: "Sin invertir" };
+const porc = (x) => (x * 100).toLocaleString("es-ES", { maximumFractionDigits: x < 0.01 ? 2 : 1 }) + " %";
+
+function todas() {
+  return Object.entries(D.plazos).flatMap(([k, pl]) => pl.posiciones.tiene.map((f) => ({ ...f, plazo: k, cartera: pl.nombre })));
+}
+
+const valeTodo = () => Object.values(D.plazos).reduce((x, pl) => x + pl.valor, 0);
+
+function porTipo() {
+  const t = { empresas: 0, bonos: 0, materias: 0, cripto: 0, efectivo: 0 };
+  for (const f of todas()) t[f.tipo === "empresa" || f.tipo === "fondo" ? "empresas" : f.tipo] += f.vale;
+  for (const pl of Object.values(D.plazos)) t.efectivo += pl.posiciones.efectivo;
+  return t;
+}
+
+// cada empresa UNA vez, sumando lo comprado directamente y lo que le toca dentro de cada fondo
+function porEmpresa(fs) {
+  const m = new Map();
+  let sinNombre = 0;
+  const pon = (simbolo, nombre, euros_, via) => {
+    let e = m.get(simbolo);
+    if (!e) m.set(simbolo, e = { simbolo, nombre, euros: 0, directa: 0, vias: new Map() });
+    e.euros += euros_;
+    if (via === null) e.directa += euros_;
+    else e.vias.set(via, (e.vias.get(via) || 0) + euros_);
+  };
+  for (const f of fs) {
+    if (f.tipo === "empresa") pon(f.simbolo, f.activo, f.vale, null);
+    if (f.tipo !== "fondo") continue;
+    const lista = D.fondos?.[f.clave]?.empresas || [];
+    let suma = 0;
+    for (const [s, n, w] of lista) { pon(s, n, f.vale * w, f.activo); suma += w; }
+    sinNombre += f.vale * Math.max(0, 1 - suma);
+  }
+  return { lista: [...m.values()].sort((a, b) => b.euros - a.euros), sinNombre };
+}
+
 // ---------- vistas ----------
 function pintar() {
-  const v = document.getElementById("vista");
-  v.replaceChildren(...({ inicio, carteras, explorar, noticias, aprende })[vista]());
+  document.getElementById("vista").replaceChildren(...({ inicio, empresas, movimientos, noticias, mas })[vista]().filter(Boolean));
+}
+
+function ir(v) { document.querySelector(`nav [data-vista="${v}"]`).click(); }
+
+const ganancia = (eur, p) => (eur === null || eur === undefined) ? "" :
+  `${eur >= 0 ? "+" : "−"}${euros(Math.abs(eur))}` + (p === null || p === undefined ? "" : ` (${pct(p)})`);
+const cuando = (m) => fecha(m.fecha) + (m.hora ? " a las " + m.hora : "");
+const aportado = (pl) => pl.aportado || 10000;
+
+const QUE_ES = {
+  corto: "Mueve el dinero cada semana, siguiendo lo que más sube.",
+  medio: "Lo revisa cada mes y aguanta más las cosas.",
+  largo: "Casi no toca nada: lo revisa cada tres meses.",
+  cazadora: "Empresas sueltas pequeñas, medianas y recién llegadas a bolsa que están despegando. La que más puede subir y también la que más puede caer.",
+};
+
+function inicio() {
+  if (plazoSel) return cartera(plazoSel);
+  const pls = Object.entries(D.plazos), vale = valeTodo(), metido = pls.reduce((x, [, pl]) => x + aportado(pl), 0);
+  const t = porTipo(), { lista } = porEmpresa(todas());
+  return [
+    el("div", { class: "tarjeta" }, el("div", { class: "suave" }, "Tienes"), el("div", { class: "grande" }, euros(vale)),
+      el("div", { class: signo(vale - metido) }, ganancia(vale - metido, vale / metido - 1)),
+      el("div", { class: "suave" }, `Has puesto ${euros(metido)}`)),
+    (D.caidas || []).length ? el("div", { class: "tarjeta aviso" }, el("h3", {}, "⚠ Hoy cae mucho"),
+      el("ul", { class: "lista" }, D.caidas.slice(0, 4).map((c) => el("li", { class: "fila" }, el("span", {}, c.activo), el("span", { class: "mal" }, pct(c.caida)))))) : null,
+    el("h2", {}, "En qué está tu dinero"),
+    el("ul", { class: "lista tarjeta" }, Object.entries(t).filter(([, x]) => x > 0.5).map(([k, x]) => el("li", k === "empresas" ? { class: "toca", onclick: () => ir("empresas") } : {},
+      el("div", { class: "fila" }, el("span", {}, TIPOS[k], k === "empresas" ? el("span", { class: "flecha" }, "›") : null), el("span", {}, `${euros(x)} · ${porc(x / vale)}`)),
+      el("div", { class: "barra" }, el("span", { style: `width:${100 * x / vale}%` }))))),
+    el("h2", {}, "Las empresas donde más tienes"),
+    el("ul", { class: "lista tarjeta" }, lista.slice(0, 10).map(filaEmpresa)),
+    el("button", { class: "ancho", onclick: () => ir("empresas") }, `Ver las ${lista.length.toLocaleString("es-ES")} empresas`),
+    el("h2", {}, "Tus carteras"),
+    el("ul", { class: "lista tarjeta" }, pls.map(([k, pl]) => el("li", { class: "toca", onclick: () => { plazoSel = k; pintar(); window.scrollTo(0, 0); } },
+      el("div", { class: "fila" }, el("span", {}, pl.nombre, el("span", { class: "flecha" }, "›")), el("span", {}, euros(pl.valor))),
+      el("div", { class: "fila" }, el("span", { class: "motivo" }, QUE_ES[k]), el("span", { class: signo(pl.rentabilidad) }, pct(pl.rentabilidad)))))),
+  ];
+}
+
+function filaEmpresa(e) {
+  return el("li", {}, el("details", {}, el("summary", {},
+    el("div", { class: "fila" },
+      el("span", {}, e.nombre, e.simbolo !== e.nombre ? el("span", { class: "suave" }, ` ${e.simbolo}`) : null,
+        e.directa ? el("span", { class: "etiqueta directa" }, "comprada suelta") : null),
+      el("span", {}, euros(e.euros)))),
+    el("div", { class: "dentro" },
+      e.directa ? el("div", { class: "fila motivo" }, el("span", {}, "Comprada suelta"), el("span", {}, euros(e.directa))) : null,
+      [...e.vias].sort((a, b) => b[1] - a[1]).map(([v, x]) => el("div", { class: "fila motivo" }, el("span", {}, `Dentro de ${v}`), el("span", {}, euros(x)))))));
+}
+
+function empresas() {
+  const fs = todas(), { lista, sinNombre } = porEmpresa(fs);
+  const total = lista.reduce((x, e) => x + e.euros, 0) + sinNombre;
+  const sueltas = fs.filter((f) => f.tipo === "empresa");
+  const segs = el("div", { class: "segmentos" }, [["empresas", "Por empresa"], ["sectores", "Por sector"]].map(([k, n]) =>
+    el("button", { class: modoEmp === k ? "activo" : "", onclick: () => { modoEmp = k; pintar(); } }, n)));
+  const cabeza = el("div", { class: "tarjeta" }, el("div", { class: "suave" }, "Tienes en empresas"), el("div", { class: "cifra" }, euros(total)),
+    el("p", { class: "suave" }, `${lista.length.toLocaleString("es-ES")} empresas: ${sueltas.length} compradas sueltas y el resto dentro de fondos. `,
+      "Un fondo es un paquete de empresas; aquí ves cuánto de tu dinero le toca a cada una."));
+  if (modoEmp === "sectores") return [segs, cabeza, ...sectores(fs)];
+  const caja = el("div", {});
+  const rellenar = () => {
+    const q = busca.trim().toLowerCase();
+    const xs = q ? lista.filter((e) => e.nombre.toLowerCase().includes(q) || e.simbolo.toLowerCase().includes(q)) : lista;
+    caja.replaceChildren(
+      xs.length ? el("ul", { class: "lista tarjeta" }, xs.slice(0, cuantas).map(filaEmpresa)) : el("p", { class: "suave" }, "No tienes ninguna empresa con ese nombre."),
+      xs.length > cuantas ? el("button", { class: "ancho", onclick: () => { cuantas += 200; rellenar(); } }, `Ver más (quedan ${(xs.length - cuantas).toLocaleString("es-ES")})`) : "",
+      !q && sinNombre > 0.5 ? el("p", { class: "suave" }, `Faltan ${euros(sinNombre)} sin nombre de empresa: el efectivo de los fondos y los pocos que no publican su lista entera.`) : "");
+  };
+  rellenar();
+  const caza = busca;
+  return [segs, cabeza,
+    el("input", { id: "buscar", class: "buscar", type: "search", placeholder: "Buscar empresa (por ejemplo, Nvidia)", value: caza, autocomplete: "off",
+      oninput: (ev) => { busca = ev.target.value; cuantas = 50; rellenar(); } }), caja];
+}
+
+function sectores(fs) {
+  const g = new Map();
+  for (const f of fs) {
+    if (f.tipo !== "empresa" && f.tipo !== "fondo") continue;
+    const k = f.tipo === "fondo" ? f.activo : (f.ficha?.sector || "Otras empresas") + " (sueltas)";
+    if (!g.has(k)) g.set(k, []);
+    g.get(k).push(f);
+  }
+  const grupos = [...g].map(([nombre, xs]) => ({ nombre, xs, vale: xs.reduce((x, f) => x + f.vale, 0), metido: xs.reduce((x, f) => x + f.metido, 0) }));
+  return grupos.sort((a, b) => b.vale - a.vale).map((s) => {
+    const caja = el("div", {}), fondo = s.xs[0].tipo === "fondo" ? D.fondos?.[s.xs[0].clave] : null;
+    const det = el("details", { class: "tarjeta posicion" }, el("summary", {},
+      el("div", { class: "fila" }, el("h3", {}, s.nombre), el("span", {}, euros(s.vale))),
+      el("div", { class: "fila suave" }, el("span", {}, fondo ? `${fondo.empresas.length.toLocaleString("es-ES")} empresas` : `${s.xs.length} ${s.xs.length === 1 ? "empresa" : "empresas"}`),
+        el("span", { class: signo(s.vale - s.metido) }, ganancia(s.vale - s.metido, s.metido ? s.vale / s.metido - 1 : null)))), caja);
+    let n = 30;
+    const abrir_ = () => {                                  // se rellena al abrir: la bolsa entera son más de 3.000 empresas
+      const { lista, sinNombre } = porEmpresa(s.xs);
+      caja.replaceChildren(
+        fondo ? el("p", { class: "motivo" }, `Comprado con el fondo ${fondo.fondo}` + (fondo.fecha ? `. Lista de empresas del ${fecha(fondo.fecha)}` : "")
+          + (fondo.fuente === "gestora" ? "." : `. Solo se publican sus ${fondo.fuente}.`)) : "",
+        el("ul", { class: "lista" }, lista.slice(0, n).map((e) => el("li", { class: "fila" },
+          el("span", {}, e.nombre, el("span", { class: "suave" }, ` ${e.simbolo}`)), el("span", {}, `${euros(e.euros)} · ${porc(e.euros / s.vale)}`)))),
+        lista.length > n ? el("button", { class: "ancho", onclick: () => { n += 200; abrir_(); } }, `Ver más (quedan ${(lista.length - n).toLocaleString("es-ES")})`) : "",
+        sinNombre > 0.5 ? el("p", { class: "motivo" }, `Resto del fondo, sin nombre: ${euros(sinNombre)}`) : "");
+    };
+    det.addEventListener("toggle", () => { if (det.open) abrir_(); });
+    return det;
+  });
+}
+
+// ---------- una cartera por dentro ----------
+function cartera(k) {
+  const pl = D.plazos[k], ps = pl.posiciones, out = [
+    el("button", { class: "volver", onclick: () => { plazoSel = null; pintar(); window.scrollTo(0, 0); } }, "‹ Volver"),
+    el("div", { class: "tarjeta" }, el("h3", {}, pl.nombre), el("div", { class: "grande" }, euros(pl.valor)),
+      el("div", { class: signo(pl.rentabilidad) }, ganancia(pl.valor - aportado(pl), pl.rentabilidad)),
+      el("p", { class: "suave" }, QUE_ES[k]), el("p", { class: "suave" }, frente(pl)),
+      aportado(pl) > 10000 ? el("p", { class: "suave" }, `Has puesto ${euros(aportado(pl))}: los 10.000 € del principio y ${euros(aportado(pl) - 10000)} extra. El porcentaje es lo que han rendido los del principio.`) : null),
+    el("h2", {}, `Lo que tiene (${ps.tiene.length})`)];
+  if (!ps.tiene.length) {
+    out.push(el("p", { class: "suave" }, k === "cazadora" ? "Aún nada: compra cuando abra la bolsa con el estudio de ese día hecho." : "Aún nada: compra en la próxima sesión de bolsa."));
+    if (pl.quiere.length) out.push(el("h2", {}, "Lo que va a comprar"), el("ul", { class: "lista tarjeta" }, pl.quiere.map((x) =>
+      el("li", { class: "fila" }, el("span", {}, x.activo), el("span", {}, porc(x.peso))))));
+  }
+  out.push(...ps.tiene.map((f) => posicion(f, false)));
+  out.push(el("div", { class: "tarjeta fila" }, el("span", {}, "Sin invertir"), el("span", {}, euros(ps.efectivo))));
+  if (ps.vendidas.length) out.push(el("h2", {}, "Ya vendido del todo"), ...ps.vendidas.map((f) => posicion(f, true)));
+  out.push(el("details", { class: "tarjeta posicion" }, el("summary", {}, el("h3", {}, "Cómo decide (para curiosos)")), ...comoDecide(pl)));
+  return out;
 }
 
 function frente(pl) {
-  const ref = pl.referencia.length ? pl.referencia[pl.referencia.length - 1][1] / 10000 - 1 : 0;
-  const dif = pl.rentabilidad - ref;
+  const ref = pl.referencia.length ? pl.referencia[pl.referencia.length - 1][1] / 10000 - 1 : 0, dif = pl.rentabilidad - ref;
   if (Math.abs(dif) < 0.0005) return "Va igual que la bolsa entera.";
-  return `Va ${Math.abs(dif * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} puntos ${dif > 0 ? "por delante" : "por detrás"} de la bolsa entera (${pct(ref)}).`;
+  return `Va ${Math.abs(dif * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} puntos ${dif > 0 ? "mejor" : "peor"} que la bolsa entera (${pct(ref)}).`;
 }
 
-function reparto(lista, max = 99) {
-  const xs = lista.filter((x) => x.peso >= 0.01).slice(0, max);
-  const resto = 1 - lista.reduce((s, x) => s + x.peso, 0);
-  const partes = xs.map((x) => `${x.activo} ${Math.round(x.peso * 100)} %`);
-  if (lista.length > xs.length) partes.push("…");
-  if (resto >= 0.01) partes.push(`efectivo ${Math.round(resto * 100)} %`);
-  return partes.join(" · ") || "todo en efectivo";
-}
-
-function ahoraMismo() {
-  const v = D.vivo;
-  if (!v || !v.hora) return null;
-  const tiene = new Set(Object.values(D.plazos).flatMap((pl) => pl.reparto.map((x) => x.activo)));
-  const suyos = v.movimientos.filter((m) => tiene.has(m.activo));
-  return el("div", { class: "tarjeta" },
-    el("div", { class: "fila" }, el("h3", {}, "Ahora mismo"), el("span", { class: "suave" }, `mirado a las ${v.hora}`)),
-    v.bruscos.length ? el("ul", { class: "lista" }, v.bruscos.map((b) => el("li", {},
-      el("div", { class: "fila" }, el("span", {}, `${b.sube ? "Sube" : "Cae"} de golpe: ${b.activo}`), el("span", { class: signo(b.cambio) }, pct(b.cambio))),
-      el("div", { class: "motivo" }, `${b.veces.toLocaleString("es-ES")} veces su movimiento normal`))))
-      : el("p", { class: "suave" }, "Nada se mueve de forma rara ahora mismo."),
-    suyos.length ? el("p", {}, "Lo que tiene, hoy: ", suyos.map((m) => `${m.activo} ${pct(m.cambio)}`).join(" · ")) : null);
-}
-
-function total() {
-  const pls = Object.values(D.plazos);
-  const metido = pls.reduce((x, pl) => x + (pl.aportado || 10000), 0), vale = pls.reduce((x, pl) => x + pl.valor, 0);
-  const extra = metido - 10000 * pls.length;
-  return el("div", { class: "tarjeta" },
-    el("div", { class: "fila" }, el("h3", {}, "Todo junto"), el("span", { class: signo(vale - metido) }, ganancia(vale - metido))),
-    el("div", { class: "cifra" }, euros(vale)),
-    el("p", { class: "suave" }, `Ha metido ${euros(metido)} de mentira: ${euros(10000)} en cada plazo al empezar`,
-      extra > 0 ? ` y ${euros(extra)} extra en oportunidades` : "", ". ",
-      "Lo que gana o pierde es lo que vale ahora menos lo metido."));
-}
-
-function inicio() {
-  const out = [total()];
-  const am = ahoraMismo();
-  if (am) out.push(am);
-  if ((D.caidas || []).length) {
-    out.push(el("div", { class: "tarjeta aviso" }, el("h3", {}, "⚠ Caídas bruscas hoy"),
-      el("ul", { class: "lista" }, D.caidas.slice(0, 6).map((c) => el("li", {},
-        el("div", { class: "fila" }, el("span", {}, c.activo), el("span", { class: "mal" }, pct(c.caida))),
-        el("div", { class: "motivo" }, `${Math.round(c.veces)} veces su movimiento normal. `,
-          [...c.noticias.map((g) => `${g.empresa}: ${g.que}`), ...c.bancos.map((b) => b.titulo)].join(" · ") ||
-          "Sin noticias oficiales graves ese día: puede ser algo del mundo que aún no sale en comunicados."))))));
+function deQueVa(f) {
+  const x = f.ficha;
+  if (f.tipo === "empresa" && x) {
+    return [x.sector, x.pais === "United States" ? "EE. UU." : x.pais, x.cap ? `vale ${Math.round(x.cap / 1e6).toLocaleString("es-ES")} millones de dólares` : null,
+      x.ventas !== null && x.ventas !== undefined ? `sus ventas ${x.ventas >= 0 ? "crecen" : "bajan"} un ${porc(Math.abs(x.ventas))} en un año` : null].filter(Boolean).join(" · ");
   }
-  if (D.modo_choque) {
-    out.push(el("div", { class: "tarjeta aviso" }, el("h3", {}, "Modo choque"),
-      el("p", {}, `La bolsa entera cayó de golpe el ${fecha(D.modo_choque)}. Estos días pesan poco al poner nota a las estrategias `,
-        "y nada para jubilarlas: un susto general no hace mala a una estrategia.")));
-  }
-  for (const [k, pl] of Object.entries(D.plazos)) {
-    out.push(el("div", { class: "tarjeta", onclick: () => { plazoSel = k; document.querySelector('nav [data-vista="carteras"]').click(); } },
-      el("div", { class: "fila" }, el("h3", {}, pl.nombre), el("span", { class: signo(pl.rentabilidad) }, pct(pl.rentabilidad))),
-      el("div", { class: "cifra" }, euros(pl.valor)),
-      el("p", { class: "suave" }, frente(pl)),
-      el("p", {}, pl.reparto.length ? "Tiene: " : "Va a comprar: ", reparto(pl.reparto.length ? pl.reparto : pl.quiere, 4)),
-    ));
-  }
-  const movs = Object.values(D.plazos).flatMap((pl) => pl.operaciones.map((o) => ({ ...o, plazo: pl.nombre })))
-    .sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 8);
-  out.push(el("h2", {}, "Últimos movimientos"));
-  out.push(movs.length ? el("ul", { class: "lista tarjeta" }, movs.map((o) => el("li", {},
-    el("div", { class: "fila" }, el("span", {}, `${o.lado === "compra" ? "Compra" : "Vende"} ${o.activo}`), el("span", {}, euros(o.importe))),
-    el("div", { class: "suave" }, `${o.plazo} · ${fecha(o.fecha)}${o.hora ? " a las " + o.hora : ""}`))))
-    : el("p", { class: "suave" }, "Aún no ha movido nada: compra en la próxima sesión de bolsa."));
-  const graves = (D.noticias[0] || { graves: [] }).graves;
-  if (graves.length) {
-    out.push(el("h2", {}, "Noticias graves recientes"));
-    out.push(el("ul", { class: "lista tarjeta aviso" }, graves.slice(0, 4).map((g) => el("li", {},
-      el("div", {}, `${g.empresa} (${g.tickers.join(", ")})`), el("div", { class: "motivo" }, g.que)))));
-  }
-  out.push(el("p", { class: "suave", style: "margin-top:18px" }, "Todo es dinero de mentira: 10.000 € en cada plazo desde el ", fecha(D.inicio), "."));
-  return out;
+  if (f.tipo === "fondo" && D.fondos?.[f.clave]) return `Un paquete de ${D.fondos[f.clave].empresas.length.toLocaleString("es-ES")} empresas (fondo ${D.fondos[f.clave].fondo}). Míralas en «Empresas», por sector.`;
+  return f.es || "";
 }
 
-function cuando(m) {
-  return fecha(m.fecha) + (m.hora ? " a las " + m.hora : "");
+function posicion(f, vendida) {
+  const dq = deQueVa(f);
+  return el("details", { class: "tarjeta posicion" }, el("summary", {},
+    el("div", { class: "fila" }, el("h3", {}, f.activo, f.simbolo ? el("span", { class: "suave" }, ` ${f.simbolo}`) : null), el("span", {}, vendida ? ganancia(f.realizado) : euros(f.vale))),
+    vendida ? null : el("div", { class: "fila suave" }, el("span", {}, `Puso ${euros(f.metido)}`), el("span", { class: signo(f.gana) }, ganancia(f.gana, f.gana_pct)))),
+    dq ? el("p", { class: "motivo" }, dq) : null,
+    f.realizado && !vendida ? el("p", { class: "motivo" }, `Al vender partes: ${ganancia(f.realizado)}`) : null,
+    el("ul", { class: "lista" }, f.movimientos.map((m) => el("li", { class: "fila" },
+      el("span", {}, `${m.lado === "compra" ? "Compró" : "Vendió"} · ${cuando(m)}`, m.extra ? el("span", { class: "etiqueta nueva" }, "extra") : null), el("span", {}, euros(m.importe))))));
 }
 
-function ganancia(eur, pctx) {
-  if (eur === null || eur === undefined) return "";
-  return `${eur >= 0 ? "+" : "−"}${euros(Math.abs(eur))}` + (pctx === null || pctx === undefined ? "" : ` (${pct(pctx)})`);
+function comoDecide(pl) {
+  return [
+    pl.ensayo.anual !== null ? el("p", { class: "suave" }, `En el ensayo desde 2013: ${pct(pl.ensayo.anual)} al año (la bolsa ${pct(pl.ensayo.referencia_anual)}), peor caída ${pct(pl.ensayo.peor_caida, 0)}.`) : null,
+    el("h3", {}, "En qué estrategias confía"),
+    el("ul", { class: "lista" }, pl.estrategias.slice(0, 10).map((e) => el("li", {},
+      el("div", { class: "fila" }, el("span", {}, e.nombre), el("span", {}, `${Math.round(e.confianza * 100)} %`)), el("div", { class: "motivo" }, e.idea)))),
+    el("h3", { style: "margin-top:12px" }, "¿Acertó?"), acerte(pl.acerte),
+    (pl.aportes || []).length ? el("h3", {}, "Dinero extra") : null,
+    (pl.aportes || []).length ? el("ul", { class: "lista" }, pl.aportes.map((x) => el("li", {},
+      el("div", { class: "fila" }, el("span", {}, cuando(x)), el("span", {}, euros(x.euros))), el("div", { class: "motivo" }, `En ${x.en}`)))) : null,
+  ].filter(Boolean);
 }
 
-function lasPosiciones(pl) {
-  const ps = pl.posiciones;
-  if (!ps || !ps.tiene.length) {
-    return [el("h2", {}, "Lo que va a comprar"),
-      el("ul", { class: "lista tarjeta" }, pl.quiere.map((x) =>
-        el("li", { class: "fila" }, el("span", {}, x.activo), el("span", {}, `${(Math.round(x.peso * 1000) / 10).toLocaleString("es-ES")} %`))))];
-  }
-  const out = [el("h2", {}, "Lo que tiene"),
-    el("div", { class: "tarjeta" },
-      el("div", { class: "fila" }, el("span", {}, "Metido ahora en cosas"), el("span", {}, euros(ps.metido))),
-      el("div", { class: "fila" }, el("span", {}, "Vale ahora"), el("span", {}, euros(ps.vale))),
-      el("div", { class: "fila" }, el("span", {}, "Gana o pierde en lo que tiene"), el("span", { class: signo(ps.vale - ps.metido) }, ganancia(ps.vale - ps.metido, ps.metido ? ps.vale / ps.metido - 1 : null))),
-      el("div", { class: "fila" }, el("span", {}, "Ya ganado o perdido al vender"), el("span", { class: signo(ps.realizado) }, ganancia(ps.realizado))),
-      el("div", { class: "fila" }, el("span", {}, "En efectivo"), el("span", {}, euros(ps.efectivo))),
-      el("p", { class: "suave" }, "Toca cada una para ver cuándo compró y vendió."))];
-  for (const f of ps.tiene) out.push(posicion(f, false));
-  if (ps.vendidas.length) {
-    out.push(el("h2", {}, "Ya vendido del todo"));
-    for (const f of ps.vendidas) out.push(posicion(f, true));
+// ---------- compras y ventas, por días ----------
+function movimientos() {
+  const ops = Object.values(D.plazos).flatMap((pl) => pl.operaciones.map((o) => ({ ...o, cartera: pl.nombre })))
+    .sort((a, b) => (b.fecha + (b.hora || "")).localeCompare(a.fecha + (a.hora || "")));
+  if (!ops.length) return [el("p", { class: "suave" }, "Aún no ha comprado ni vendido nada.")];
+  const out = [el("p", { class: "suave" }, "Lo último que ha comprado y vendido. Toca para ver por qué.")];
+  let dia = null, ul = null;
+  for (const o of ops) {
+    if (o.fecha !== dia) { dia = o.fecha; ul = el("ul", { class: "lista tarjeta" }); out.push(el("h2", {}, fecha(dia)), ul); }
+    ul.append(el("li", {}, el("details", {}, el("summary", {},
+      el("div", { class: "fila" }, el("span", {}, el("span", { class: o.lado === "compra" ? "bien" : "mal" }, o.lado === "compra" ? "Compra " : "Vende "), o.activo), el("span", {}, euros(o.importe))),
+      el("div", { class: "suave" }, o.cartera + (o.hora ? ` · ${o.hora}` : ""))),
+      el("div", { class: "motivo" }, o.motivo), despues(o))));
   }
   return out;
 }
 
-function dentroDe(f) {
-  const d = f.dentro;
-  return el("div", {},
-    el("h3", { style: "margin-top:8px" }, `Dentro hay (fondo ${d.fondo}, sus 10 mayores empresas)`),
-    el("ul", { class: "lista" }, [
-      ...d.empresas.map((e) => el("li", { class: "fila" },
-        el("span", {}, `${e.nombre}`, e.simbolo ? el("span", { class: "suave" }, ` ${e.simbolo}`) : null),
-        el("span", {}, `${euros(e.euros)} · ${(e.peso * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} %`))),
-      d.resto_peso > 0.005 ? el("li", { class: "fila suave" }, el("span", {}, "El resto de empresas del fondo"),
-        el("span", {}, `${euros(d.resto_euros)} · ${Math.round(d.resto_peso * 100)} %`)) : null]));
+// ---------- más ----------
+function mas() {
+  const S = { explorar: ["Lo que está vigilando", "Empresas, fondos, criptos y metales que estudia cada día", explorar],
+    aprende: ["Cómo aprende", "Las reglas, el ensayo desde 2013 y la llave de este móvil", aprende] };
+  if (masSel) return [el("button", { class: "volver", onclick: () => { masSel = null; pintar(); window.scrollTo(0, 0); } }, "‹ Volver"), ...S[masSel][2]()];
+  return [el("ul", { class: "lista tarjeta" }, Object.entries(S).map(([k, [t, d]]) =>
+    el("li", { class: "toca", onclick: () => { masSel = k; pintar(); window.scrollTo(0, 0); } }, el("div", {}, t, el("span", { class: "flecha" }, "›")), el("div", { class: "motivo" }, d))))];
 }
 
 function cambio(x) {
@@ -276,26 +386,6 @@ function explorar() {
   return out;
 }
 
-function posicion(f, vendida) {
-  const det = el("details", { class: "tarjeta posicion" },
-    el("summary", {},
-      el("div", { class: "fila" }, el("h3", {}, f.activo),
-        vendida ? el("span", { class: signo(f.realizado) }, ganancia(f.realizado))
-                : el("span", { class: signo(f.gana) }, pct(f.gana_pct))),
-      vendida ? el("div", { class: "suave" }, "Lo que ganó o perdió al venderlo todo")
-        : el("div", { class: "fila suave" }, el("span", {}, `Metido ${euros(f.metido)} desde el ${fecha(f.desde)}`),
-            el("span", {}, `vale ${euros(f.vale)}`)),
-      !vendida ? el("div", { class: "fila" }, el("span", { class: "suave" }, "Gana o pierde"), el("span", { class: signo(f.gana) }, ganancia(f.gana))) : null,
-      !vendida && f.realizado ? el("div", { class: "motivo" }, `Además, al vender partes: ${ganancia(f.realizado)}`) : null),
-    f.es ? el("p", { class: "motivo" }, f.es) : null,
-    f.dentro ? dentroDe(f) : null,
-    el("h3", { style: "margin-top:8px" }, "Compras y ventas"),
-    el("ul", { class: "lista" }, f.movimientos.map((m) => el("li", { class: "fila" },
-      el("span", {}, `${m.lado === "compra" ? "Compra" : "Vende"} · ${cuando(m)}`, m.extra ? el("span", { class: "etiqueta nueva" }, "extra") : null),
-      el("span", {}, euros(m.importe))))));
-  return det;
-}
-
 function despues(o) {
   const d = o.despues || {};
   const partes = Object.entries(d).filter(([, x]) => x !== null && x !== undefined)
@@ -330,53 +420,10 @@ function acerte(a) {
       "Es lo mismo que preguntarse si habría sido mejor esperar."),
     el("h3", {}, "Tu cartera"),
     ...(real.length ? real.map((x) => el("p", { class: "motivo" }, x)) : [el("p", { class: "suave" }, "Aún es pronto: hace falta al menos una semana desde las primeras compras.")]),
-    el("h3", { style: "margin-top:10px" }, "En el ensayo desde 2013"),
+    ens.length ? el("h3", { style: "margin-top:10px" }, "En el ensayo desde 2013") : null,
     ...ens.map((x) => el("p", { class: "motivo" }, x)),
     el("p", { style: "margin-top:8px" }, `Listón para moverse sin esperar: ${Math.round(a.real.liston * 100)} % del dinero. `,
       "Lo aprende solo: lo sube cuando adelantarse viene saliendo peor que esperar y lo baja cuando sale mejor."));
-}
-
-function carteras() {
-  const pl = D.plazos[plazoSel];
-  const segs = el("div", { class: "segmentos" }, Object.entries(D.plazos).map(([k, x]) =>
-    el("button", { class: k === plazoSel ? "activo" : "", onclick: () => { plazoSel = k; pintar(); } }, x.nombre.replace(" plazo", ""))));
-  const out = [segs,
-    el("div", { class: "tarjeta" },
-      el("div", { class: "fila" }, el("h3", {}, `Mi elección · ${pl.nombre}`), el("span", { class: signo(pl.rentabilidad) }, pct(pl.rentabilidad))),
-      el("div", { class: "cifra" }, euros(pl.valor)), el("p", { class: "suave" }, frente(pl)),
-      (pl.aportado || 10000) > 10000 ? el("p", {}, `Metido en total: ${euros(pl.aportado)} (${euros(pl.aportado - 10000)} de dinero extra). `,
-        "El porcentaje no cuenta el dinero metido como ganancia: es lo que han rendido los 10.000 € del principio.") : null,
-      el("p", { class: "suave" }, `En el ensayo desde 2013: ${pct(pl.ensayo.anual)} al año (la bolsa ${pct(pl.ensayo.referencia_anual)}), peor caída ${pct(pl.ensayo.peor_caida, 0)}.`)),
-    ...lasPosiciones(pl),
-    el("h2", {}, "En quién confía"),
-    el("p", { class: "suave" }, "Reparte el dinero según cómo le ha ido a cada estrategia. La nota es lo que ganó por cada unidad de susto."),
-    el("ul", { class: "lista tarjeta" }, pl.estrategias.slice(0, 12).map((e) => el("li", {},
-      el("div", { class: "fila" }, el("span", {}, e.nombre,
-        e.nacida ? el("span", { class: "etiqueta nueva" }, "nacida " + fecha(e.nacida)) : null,
-        e.noticias ? el("span", { class: "etiqueta noticias" }, "noticias") : null,
-        e.mezcla ? el("span", { class: "etiqueta noticias" }, "mezcla") : null),
-        el("span", {}, `${Math.round(e.confianza * 100)} %`)),
-      el("div", { class: "barra" }, el("span", { style: `width:${Math.min(100, e.confianza * 100 / 0.4)}%` })),
-      el("div", { class: "motivo" }, e.idea, " · ", e.nota === null ? "aún sin historia propia" : `nota ${e.nota.toLocaleString("es-ES")}`,
-        " · desde el inicio ", pct(e.desde_inicio))))),
-  ];
-  if (pl.estrategias.length > 12) out.push(el("p", { class: "suave" }, `… y ${pl.estrategias.length - 12} estrategias más probándose.`));
-  out.push(el("h2", {}, "Dinero extra"));
-  out.push((pl.aportes || []).length ? el("ul", { class: "lista tarjeta" }, pl.aportes.map((x) => el("li", {},
-    el("div", { class: "fila" }, el("span", {}, cuando(x)), el("span", {}, euros(x.euros))),
-    el("div", { class: "motivo" }, `En ${x.en}. Lleva ${euros(x.total_extra)} extra en este plazo.`))))
-    : el("p", { class: "suave" }, "Aún no ha metido dinero extra. Lo hace cuando ve una oportunidad clara de compra que no puede esperar: 1.000 € cada vez, como mucho una vez por semana y hasta 20.000 € por plazo."));
-  out.push(el("h2", {}, "¿Acerté?"));
-  out.push(acerte(pl.acerte));
-  out.push(el("h2", {}, "Movimientos"));
-  out.push(pl.operaciones.length ? el("ul", { class: "lista tarjeta" }, pl.operaciones.map((o) => el("li", {},
-    el("div", { class: "fila" }, el("span", {}, `${o.lado === "compra" ? "Compra" : "Vende"} ${o.activo}`), el("span", {}, euros(o.importe))),
-    el("div", { class: "suave" }, fecha(o.fecha) + (o.hora ? " a las " + o.hora : "")), despues(o), el("div", { class: "motivo" }, o.motivo))))
-    : el("p", { class: "suave" }, "Aún ninguno."));
-  out.push(el("h2", {}, "Lo que piensa cada estrategia"));
-  out.push(el("ul", { class: "lista tarjeta" }, pl.motivos.map((m) => el("li", {},
-    el("div", {}, m.estrategia), el("div", { class: "motivo" }, m.motivo)))));
-  return out;
 }
 
 function noticias() {
@@ -413,6 +460,8 @@ function aprende() {
       "Hay estrategias rápidas que reaccionan el mismo día: siguen lo que sube de golpe, compran lo que cae de golpe esperando el rebote, ",
       "o venden al momento lo que se desploma. Si una de ellas cambia de idea y mueve más de un 8 % del dinero, «Mi elección» no espera ",
       "a su revisión: compra o vende en ese momento y te avisa."),
+    el("p", {}, "La Cazadora compra empresas sueltas pequeñas, medianas y recién llegadas a bolsa. No tiene ensayo desde 2013: en los datos ",
+      "no están las que quebraron y el resultado saldría demasiado bonito."),
     el("p", {}, "Las estrategias de noticias solo cuentan desde que se empezaron a guardar noticias."))];
   const nac = D.nacidas || [];
   out.push(el("h2", {}, `Estrategias nacidas (${nac.length})`));
@@ -423,7 +472,7 @@ function aprende() {
       (n.historia || []).length ? ` · ha vuelto ${n.historia.length} ${n.historia.length === 1 ? "vez" : "veces"}` : ""))))
     : el("p", { class: "suave" }, "Todavía ninguna: nacen al empezar cada trimestre."));
   out.push(el("h2", {}, "Ensayo desde 2013"));
-  out.push(el("ul", { class: "lista tarjeta" }, Object.values(D.plazos).map((pl) => el("li", {},
+  out.push(el("ul", { class: "lista tarjeta" }, Object.values(D.plazos).filter((pl) => pl.ensayo.anual !== null).map((pl) => el("li", {},
     el("div", { class: "fila" }, el("span", {}, pl.nombre), el("span", {}, `${pct(pl.ensayo.anual)} al año`)),
     el("div", { class: "motivo" }, `La bolsa entera: ${pct(pl.ensayo.referencia_anual)} al año · peor caída de Mi elección ${pct(pl.ensayo.peor_caida, 0)}`)))));
   out.push(el("p", { class: "suave" }, "El ensayo usa precios reales, pero mirar el pasado sabiendo lo que pasó favorece a lo que salió bien (por ejemplo, bitcoin). Lo que vale es lo que pase desde ahora."));
