@@ -318,18 +318,19 @@ function frente(pl, quien) {
   return `Va ${Math.abs(dif * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} puntos ${dif > 0 ? "mejor" : "peor"} que ${quien} (${pct(ref)}).`;
 }
 
+const resto = (x) => `${100 - Math.round(x * 100)} %`;      // lo que falta hasta 100, para que siempre sumen 100
 const deCien = (x) => x < 0.01 ? "menos del 1 %" : `${Math.round(x * 100)} %`;
 // probabilidad de ganar y de perder, en una frase por plazo
 function probable(q) {
   if (!q) return null;
-  const linea = (k, t) => q[k] ? el("div", { class: "motivo" }, `${t}: sube ${deCien(q[k].sube)}, baja ${deCien(1 - q[k].sube)}. `,
+  const linea = (k, t) => q[k] ? el("div", { class: "motivo" }, `${t}: sube ${deCien(q[k].sube)}, baja ${resto(q[k].sube)}. `,
     `Subir más de un 5 %: ${deCien(q[k].mas5)}. Caer más de un 5 %: ${deCien(q[k].menos5)}.`) : null;
   return el("div", {}, el("div", { class: "motivo" }, "Probabilidad de"), linea("1 día", "· Próximo día"), linea("1 semana", "· Una semana"), linea("1 mes", "· Un mes"), linea("1 año", "· Un año"));
 }
 
 function probabilidades() {
   const P = D.probabilidad || {}, t = P.total, vale = valeTodo();
-  const tramo = (k, n) => el("li", {}, el("div", { class: "fila" }, el("span", {}, n), el("span", {}, `gana ${deCien(t[k].sube)} · pierde ${deCien(1 - t[k].sube)}`)),
+  const tramo = (k, n) => el("li", {}, el("div", { class: "fila" }, el("span", {}, n), el("span", {}, `gana ${deCien(t[k].sube)} · pierde ${resto(t[k].sube)}`)),
     el("div", { class: "motivo" }, `8 de cada 10 veces acabará entre ${ganancia(t[k].de * vale)} y ${ganancia(t[k].a * vale)}.`));
   return [t ? el("h2", {}, "Todo tu dinero junto") : null,
     t ? el("ul", { class: "lista tarjeta" }, tramo("1 día", "Próximo día"), tramo("1 semana", "Una semana"), tramo("1 mes", "Un mes")) : null,
