@@ -165,7 +165,7 @@ const QUE_ES = {
   corto: "Mueve el dinero cada semana, siguiendo lo que más sube.",
   medio: "Lo revisa cada mes y aguanta más las cosas.",
   largo: "Casi no toca nada: lo revisa cada tres meses.",
-  cripto: "Solo criptomonedas: las mira todas cada día. Mete más o saca dinero según suban o bajen, y cuando caen guarda el dinero sin invertir.",
+  cripto: "Solo las 49 criptomonedas de tu lista: las mira cada día. Mete más o saca dinero según suban o bajen, y cuando caen guarda el dinero sin invertir.",
   cazadora: "Empresas sueltas pequeñas, medianas y recién llegadas a bolsa que están despegando. La que más puede subir y también la que más puede caer.",
 };
 
@@ -263,22 +263,31 @@ function sectores(fs) {
   });
 }
 
-// ---------- todas tus criptos juntas ----------
+// ---------- tus criptos: las que tienes y las 49 de la lista ----------
 function criptos() {
-  const m = new Map();
+  const X = D.explorar?.criptos || [], ficha = new Map(X.map((c) => [c.clave, c])), m = new Map();
   for (const f of todas().filter((x) => x.tipo === "cripto")) {
-    const c = m.get(f.clave) || { nombre: f.activo, vale: 0, metido: 0, donde: [] };
+    const c = m.get(f.clave) || { nombre: f.activo, es: f.es, grafica: f.grafica, vale: 0, metido: 0, donde: [] };
     c.vale += f.vale; c.metido += f.metido; c.donde.push([f.cartera, f.vale]);
     m.set(f.clave, c);
   }
   const xs = [...m.values()].sort((a, b) => b.vale - a.vale), vale = xs.reduce((x, c) => x + c.vale, 0), metido = xs.reduce((x, c) => x + c.metido, 0);
+  const grupos = new Map();
+  for (const c of ficha.values()) { if (!grupos.has(c.grupo)) grupos.set(c.grupo, []); grupos.get(c.grupo).push(c); }
   return [el("button", { class: "volver", onclick: () => { plazoSel = null; pintar(); window.scrollTo(0, 0); } }, "‹ Volver"),
     el("div", { class: "tarjeta" }, el("div", { class: "suave" }, "Tienes en criptomonedas"), el("div", { class: "grande" }, euros(vale)),
       el("div", { class: signo(vale - metido) }, ganancia(vale - metido, metido ? vale / metido - 1 : null))),
+    el("h2", {}, `Las que tienes (${xs.length})`),
     ...xs.map((c) => el("details", { class: "tarjeta posicion" }, el("summary", {},
       el("div", { class: "fila" }, el("h3", {}, c.nombre), el("span", {}, euros(c.vale))),
       el("div", { class: "fila suave" }, el("span", {}, `Puso ${euros(c.metido)}`), el("span", { class: signo(c.vale - c.metido) }, ganancia(c.vale - c.metido, c.metido ? c.vale / c.metido - 1 : null)))),
-      c.donde.map(([d, x]) => el("div", { class: "fila motivo" }, el("span", {}, `En ${d}`), el("span", {}, euros(x))))))];
+      c.es ? el("p", { class: "motivo" }, c.es) : null,
+      c.grafica ? el("p", { class: "motivo" }, `Su gráfica: ${c.grafica}`) : null,
+      c.donde.map(([d, x]) => el("div", { class: "fila motivo" }, el("span", {}, `En ${d}`), el("span", {}, euros(x)))))),
+    el("h2", {}, `Tu lista (${X.length})`), el("p", { class: "suave" }, "Solo invierte en estas. Toca un grupo para ver qué hace cada una."),
+    ...[...grupos].map(([g, cs]) => el("details", { class: "tarjeta posicion" }, el("summary", {},
+      el("div", { class: "fila" }, el("h3", {}, g), el("span", { class: "suave" }, `${cs.length}`))),
+      el("ul", { class: "lista" }, cs.map((c) => filaValor(c, true)))))];
 }
 
 // ---------- una cartera por dentro ----------
@@ -324,6 +333,7 @@ function posicion(f, vendida) {
     el("div", { class: "fila" }, el("h3", {}, f.activo, f.simbolo ? el("span", { class: "suave" }, ` ${f.simbolo.replace(/-USD$/, "")}`) : null), el("span", {}, vendida ? ganancia(f.realizado) : euros(f.vale))),
     vendida ? null : el("div", { class: "fila suave" }, el("span", {}, `Puso ${euros(f.metido)}`), el("span", { class: signo(f.gana) }, ganancia(f.gana, f.gana_pct)))),
     dq ? el("p", { class: "motivo" }, dq) : null,
+    f.grafica && !vendida ? el("p", { class: "motivo" }, `Su gráfica: ${f.grafica}`) : null,
     f.realizado && !vendida ? el("p", { class: "motivo" }, `Al vender partes: ${ganancia(f.realizado)}`) : null,
     el("ul", { class: "lista" }, f.movimientos.map((m) => el("li", { class: "fila" },
       el("span", {}, `${m.lado === "compra" ? "Compró" : "Vendió"} · ${cuando(m)}`, m.extra ? el("span", { class: "etiqueta nueva" }, "extra") : null), el("span", {}, euros(m.importe))))));
@@ -377,6 +387,7 @@ function filaValor(v, conQueEs) {
     el("div", { class: "fila" }, el("span", {}, v.nombre || v.activo, v.simbolo ? el("span", { class: "suave" }, ` ${v.simbolo}`) : null),
       v.tiene > 0.5 ? el("span", { class: "etiqueta nueva" }, `tienes ${euros(v.tiene)}`) : null),
     conQueEs && v.que_es ? el("div", { class: "motivo" }, v.que_es) : null,
+    v.grafica ? el("div", { class: "motivo" }, `Su gráfica: ${v.grafica}`) : null,
     el("div", { class: "suave" }, `Hoy ${cambio(v.hoy)} · 1 mes ${cambio(v.r1)} · 6 meses ${cambio(v.r6)} · 1 año ${cambio(v.r12)}`));
 }
 
@@ -387,7 +398,7 @@ function explorar() {
     const e = X.mercado.estudiados;
     out.push(el("div", { class: "tarjeta" }, el("h3", {}, "Todo el mercado"),
       el("p", {}, `Cada día estudia ${(e.acciones + e.etf + e.cripto).toLocaleString("es-ES")} valores: ${e.acciones.toLocaleString("es-ES")} acciones, `,
-        `${e.etf.toLocaleString("es-ES")} fondos cotizados (ETF) y ${e.cripto} criptomonedas. Son todas las que se compran y venden de verdad: las que mueven menos de un millón de dólares al día se quedan fuera, porque no podrías venderlas.`),
+        `${e.etf.toLocaleString("es-ES")} fondos cotizados (ETF) y las ${e.cripto} criptomonedas de tu lista.`),
       el("p", { class: "suave" }, `Datos del ${fecha(X.mercado.datos_del)}. Las acciones son las que cotizan en EE. UU. (también muchas extranjeras); de otros países se compra su bolsa entera con un fondo.`)));
     for (const l of X.mercado.listas) {
       if (!l.valores.length) continue;
@@ -405,7 +416,7 @@ function explorar() {
   out.push(el("h2", {}, "Oro, plata y materias primas"));
   out.push(el("ul", { class: "lista tarjeta" }, (X.materias || []).map((v) => filaValor(v, true))));
   out.push(el("h2", {}, "Criptomonedas"));
-  out.push(el("ul", { class: "lista tarjeta" }, (X.criptos || []).map((v) => filaValor(v, false))));
+  out.push(el("ul", { class: "lista tarjeta" }, (X.criptos || []).map((v) => filaValor(v, true))));
   return out;
 }
 
@@ -450,6 +461,18 @@ function acerte(a) {
 }
 
 let verNot = "mundo";
+// lo que nombra la noticia y, en cripto, las que toca por lo que hacen (con el porqué)
+function aQueToca(n, tiene) {
+  const con = (c, a) => (tiene.get(c) || 0) >= 1 ? `${a} (tienes ${euros(tiene.get(c))})` : a;
+  const linea = (t, x) => x ? el("div", { class: "motivo" }, t + x) : null;
+  if (n.zona !== "Cripto") return [linea("Puede afectar a: ", n.toca.slice(0, 4).map(([a, x]) => `${a} (tienes ${euros(x)})`).join(" · "))];
+  const por = new Map();
+  for (const [c, a, p] of n.rel || []) { if (!por.has(p)) por.set(p, []); por.get(p).push([c, a]); }
+  return [linea("Puede afectar a: ", n.claves.map((c, k) => con(c, n.activos[k])).join(" · ")),
+    ...[...por].map(([p, xs]) => linea(n.claves.length ? "También a: " : "Puede afectar a: ",
+      xs.sort((x, y) => (tiene.get(y[0]) || 0) - (tiene.get(x[0]) || 0)).map(([c, a]) => con(c, a)).join(" · ") + `. Porque ${p}.`))];
+}
+
 function noticias() {
   const tiene = new Map();
   for (const f of todas()) tiene.set(f.clave, (tiene.get(f.clave) || 0) + f.vale);
@@ -467,7 +490,7 @@ function noticias() {
     if (f !== dia) { dia = f; ul = el("ul", { class: "lista tarjeta" }); out.push(el("h2", {}, f), ul); }
     ul.append(el("li", {}, el("div", {}, enlace(n.url, n.titulo), n.grave ? el("span", { class: "etiqueta nueva" }, "importante") : null),
       el("div", { class: "suave" }, `${n.medio} · ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}${n.idioma === "en" ? " · en inglés" : ""}`),
-      n.toca.length ? el("div", { class: "motivo" }, "Puede afectar a: ", n.toca.slice(0, 4).map(([a, x]) => `${a} (tienes ${euros(x)})`).join(" · ")) : null));
+      ...aQueToca(n, tiene)));
   }
   if (!ul) out.push(el("p", {}, "Aún no hay noticias guardadas."));
   return out;
